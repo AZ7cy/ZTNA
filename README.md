@@ -2,7 +2,7 @@
   <img src="assets/ztna_logo.png?v=2" alt="ZTNA Logo" width="400"/>
 </p>
 
-# ZTNA Access Workspace — Native Desktop GUI
+# ZTNA Access Workspace - Native Desktop GUI
 
 This package integrates the employee portal and ZTNA manager console into the main `ztna.py` application as a **native Tkinter desktop GUI**. It does not open a browser, use a localhost URL, or start an HTTP listener for the GUI.
 
