@@ -1,0 +1,69 @@
+IMPORTANT: Phone Number Format Fix
+═══════════════════════════════════════════════════════════════
+
+ISSUE FOUND
+───────────────────────────────────────────────────────────────
+SMS alerts were failing with error:
+"Failed to send SMS to +1234567890: HTTP Error"
+
+ROOT CAUSE
+───────────────────────────────────────────────────────────────
+Phone number had a SPACE in it: "+1234567890"
+Twilio requires phone numbers WITHOUT spaces.
+
+FIX APPLIED
+───────────────────────────────────────────────────────────────
+Updated .env.production to remove space:
+
+BEFORE:
+   TWILIO_FROM_NUMBER=+1234567890
+   ZTNA_ALERT_PHONES=+1234567890
+
+AFTER:
+   TWILIO_FROM_NUMBER=+1234567890
+   ZTNA_ALERT_PHONES=+1234567890
+
+NOTE: .env already had correct format (no space)
+
+VERIFICATION
+───────────────────────────────────────────────────────────────
+✅ .env - Correct: +1234567890 (no space)
+✅ .env.production - FIXED: +1234567890 (space removed)
+
+ACTION REQUIRED
+───────────────────────────────────────────────────────────────
+If you have .env.production elsewhere or backed up, make sure to:
+1. Remove space from phone numbers
+2. Format: +[country_code][number] with NO SPACES
+3. Example: +1234567890 (correct) NOT +1234567890 (wrong)
+
+TESTING
+───────────────────────────────────────────────────────────────
+After fixing, test SMS delivery:
+1. Launch production mode
+2. Trigger any alert (e.g., fail manager login)
+3. Check phone for SMS
+4. If still failing, verify Twilio account:
+   - Account has credits
+   - From number is verified
+   - Auth token is correct
+
+TWILIO PHONE NUMBER REQUIREMENTS
+───────────────────────────────────────────────────────────────
+✓ Must start with + (plus sign)
+✓ Must include country code
+✓ NO SPACES anywhere in the number
+✓ NO DASHES or other separators
+✓ Format: +[country][area][number]
+✓ Example for India: +1234567890
+
+COMMON MISTAKES TO AVOID
+───────────────────────────────────────────────────────────────
+❌ +1234567890  (space after country code)
+❌ +91-1234567890  (dash separator)
+❌ 1234567890      (missing country code and +)
+❌ 91 1234567890   (missing + and has space)
+✅ +1234567890   (CORRECT FORMAT)
+
+STATUS: FIXED ✅
+═══════════════════════════════════════════════════════════════
