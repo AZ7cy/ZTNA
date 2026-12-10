@@ -1,0 +1,290 @@
+# Part 26 of ztna.py - desktop GUI: launcher (hub) window.
+# Not a standalone module: ztna.py runs every part in order in one shared namespace, so names
+# defined in earlier parts are used here without imports. See ztna_lab/README.md.
+# pyright: reportUndefinedVariable=false
+
+# ------------------------------------------------------------------------------ mode selector dialog
+def _show_mode_selector():
+    """Show mode selector dialog at startup if both demo and production configs exist."""
+    # Check if production config exists
+    # Use Path which is imported in part 01_config_and_runtime.py
+    try:
+        base_dir = Path(__file__).parent if '__file__' in globals() else Path.cwd()
+    except:
+        # Fallback to current directory
+        base_dir = Path(os.getcwd())
+    
+    prod_config_path = base_dir / ".env.production"
+    prod_users_path = base_dir / "production_data" / "users.json"
+    
+    has_production = prod_config_path.exists() and prod_users_path.exists()
+    
+    # Debug output
+    logger.info(f"Mode selector check: base_dir={base_dir}")
+    logger.info(f"  .env.production exists: {prod_config_path.exists()}")
+    logger.info(f"  production users exists: {prod_users_path.exists()}")
+    logger.info(f"  has_production: {has_production}")
+    
+    # If no production setup, skip selector (always demo)
+    if not has_production:
+        logger.info("No production setup found, skipping mode selector")
+        return "demo"
+    
+    logger.info("Production setup found, showing mode selector dialog")
+    
+    # Show mode selector dialog
+    root = tk.Tk()
+    root.title("ZTNA Lab - Select Mode")
+    root.geometry("550x500")  # Taller to ensure buttons fit
+    root.resizable(False, False)
+    
+    # Basic styling without custom styles
+    root.configure(bg="white")
+    
+    selected_mode = tk.StringVar(value="demo")
+    
+    # Header
+    header = tk.Frame(root, bg="white")
+    header.pack(fill="x", padx=20, pady=(20, 10))
+    tk.Label(header, text="ZTNA Lab - Select Mode", font=("Segoe UI", 18, "bold"), 
+             foreground="#1976D2", bg="white").pack()
+    tk.Label(header, text="Choose which mode to start", font=("Segoe UI", 10), 
+             bg="white").pack(pady=(5, 0))
+    
+    # Mode cards - DON'T use expand=True, it pushes buttons off screen
+    cards_frame = tk.Frame(root, bg="white")
+    cards_frame.pack(fill="x", padx=20, pady=10)
+    
+    # Demo mode card
+    demo_card = tk.LabelFrame(cards_frame, text="🧪 Demo Mode", 
+                             font=("Segoe UI", 10, "bold"), bg="white", padx=15, pady=10)
+    demo_card.pack(fill="x", pady=(0, 10))
+    
+    tk.Radiobutton(demo_card, text="Demo Mode (Testing & Learning)", 
+                   variable=selected_mode, value="demo", font=("Segoe UI", 10),
+                   bg="white", activebackground="white").pack(anchor="w")
+    
+    demo_desc = tk.Label(demo_card, text=
+        "• 20 pre-made test users\n"
+        "• Passwords visible (not hashed)\n"
+        "• Auto-rotating credentials",
+        justify="left", foreground="#555", bg="white", font=("Segoe UI", 9))
+    demo_desc.pack(anchor="w", padx=20, pady=(5, 0))
+    
+    # Production mode card
+    prod_card = tk.LabelFrame(cards_frame, text="🚀 Production Mode",
+                             font=("Segoe UI", 10, "bold"), bg="white", padx=15, pady=10)
+    prod_card.pack(fill="x")
+    
+    tk.Radiobutton(prod_card, text="Production Mode (Real Deployment)", 
+                   variable=selected_mode, value="production", font=("Segoe UI", 10),
+                   bg="white", activebackground="white").pack(anchor="w")
+    
+    prod_desc = tk.Label(prod_card, text=
+        "• Real user accounts\n"
+        "• Secure password hashing\n"
+        "• Network-ready configuration",
+        justify="left", foreground="#555", bg="white", font=("Segoe UI", 9))
+    prod_desc.pack(anchor="w", padx=20, pady=(5, 0))
+    
+    # Button frame - force it to bottom and prevent shrinking
+    button_frame = tk.Frame(root, bg="white", height=60)
+    button_frame.pack(fill="x", padx=20, pady=(10, 20), side="bottom")
+    button_frame.pack_propagate(False)  # Don't let it shrink
+    
+    result = {"mode": None}
+    
+    def on_start():
+        print("START BUTTON CLICKED!")  # Debug
+        result["mode"] = selected_mode.get()
+        logger.info(f"User selected mode: {result['mode']}")
+        print(f"Selected mode: {result['mode']}")  # Debug
+        root.quit()
+        root.destroy()
+    
+    def on_cancel():
+        print("CANCEL BUTTON CLICKED!")  # Debug
+        result["mode"] = None
+        logger.info("User cancelled mode selection")
+        root.quit()
+        root.destroy()
+    
+    # Use plain tk.Button instead of ttk.Button with custom styles
+    start_btn = tk.Button(button_frame, text="Start ZTNA", command=on_start,
+                         bg="#1976D2", fg="white", font=("Segoe UI", 12, "bold"),
+                         padx=20, pady=10, relief="raised", cursor="hand2",
+                         bd=2, activebackground="#1565C0", activeforeground="white")
+    start_btn.pack(side="right", padx=(5, 0), pady=10)
+    
+    cancel_btn = tk.Button(button_frame, text="Cancel", command=on_cancel,
+                          bg="#f0f0f0", fg="black", font=("Segoe UI", 12),
+                          padx=20, pady=10, relief="raised", cursor="hand2",
+                          bd=2, activebackground="#e0e0e0", activeforeground="black")
+    cancel_btn.pack(side="right", pady=10)
+    
+    # Make sure window is on top and has focus
+    root.lift()
+    root.focus_force()
+    root.grab_set()  # Make modal
+    
+    # Center window
+    root.update_idletasks()
+    x = (root.winfo_screenwidth() // 2) - (root.winfo_width() // 2)
+    y = (root.winfo_screenheight() // 2) - (root.winfo_height() // 2)
+    root.geometry(f"+{x}+{y}")
+    
+    root.mainloop()
+    return result["mode"]
+
+# ------------------------------------------------------------------------------ hub window
+class App(_PortalUI, tk.Tk):
+    """Launcher. Employee and manager windows are opened from here and share one policy engine and audit chain."""
+
+    def __init__(self):
+        tk.Tk.__init__(self)
+        self._init_ui()
+        self.title("ZTNA Access Workspace")
+        self.geometry("1000x740"); self.minsize(880, 680)
+        if DEMO:
+            load_persisted_devices()
+            if not POSTURE_KEYS: POSTURE_KEYS.update(_demo_posture_keys())
+        apply_blue_white_theme(self)
+        self.portals = []
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._build_hub()
+        self._schedule("hub", 1500, self._hub_tick)
+        if DEMO: self.after(450, self._show_bootstrap_credentials)
+
+    def _build_hub(self):
+        self._band("Secure access to your work", "")
+        page = ttk.Frame(self, padding=(26, 22)); page.pack(fill="both", expand=True)
+        
+        # Logo and title section at the top
+        logo_section = ttk.Frame(page); logo_section.pack(fill="x", pady=(0, 20))
+        
+        # Try to load and display the logo using PIL for better PNG support
+        try:
+            from PIL import Image, ImageTk
+            # Try multiple possible paths for the logo
+            possible_paths = [
+                os.path.join(DATA_DIR, "..", "assets", "ztna_gui_logo.png"),
+                os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),
+                "assets/ztna_gui_logo.png"
+            ]
+            logo_path = None
+            for path in possible_paths:
+                if os.path.exists(path):
+                    logo_path = path
+                    break
+            
+            if logo_path:
+                # Load image with PIL and resize to reasonable size
+                pil_img = Image.open(logo_path)
+                # Resize to fit nicely in the UI (max width 400px)
+                display_width = 400
+                aspect_ratio = pil_img.height / pil_img.width
+                display_height = int(display_width * aspect_ratio)
+                pil_img = pil_img.resize((display_width, display_height), Image.LANCZOS)
+                
+                logo_img = ImageTk.PhotoImage(pil_img)
+                logo_label = ttk.Label(logo_section, image=logo_img)
+                logo_label.image = logo_img  # Keep a reference to prevent garbage collection
+                logo_label.pack(anchor="center", pady=(10, 10))
+        except Exception as e:
+            # If logo fails to load, continue without logo
+            pass
+        
+        # "ZTNA" title below the logo
+        ztna_title = ttk.Label(logo_section, text="ZTNA", font=(UI_FONT, 24, "bold"), foreground=BLUE_DARK)
+        ztna_title.pack(anchor="center", pady=(0, 10))
+        
+        # Console cards section
+        cards = ttk.Frame(page); cards.pack(fill="x", expand=True)
+        cards.columnconfigure(0, weight=1, uniform="c"); cards.columnconfigure(1, weight=1, uniform="c")
+        
+        # Manager card first (row 0)
+        mgr = Panel(cards, "Manager", padding=22); mgr.grid(row=0, column=0, sticky="nsew", padx=(0, 9))
+        ttk.Label(mgr.body, text="ZTNA manager console", style="Section.TLabel").pack(anchor="w", pady=(0, 14))
+        ttk.Button(mgr.body, text="Open manager console  →", style="Primary.TButton", command=self.open_manager).pack(anchor="w")
+        
+        # Employee card second (row 0, column 1)
+        emp = Panel(cards, "Employee", padding=22); emp.grid(row=0, column=1, sticky="nsew", padx=(9, 0))
+        ttk.Label(emp.body, text="Employee access", style="Section.TLabel").pack(anchor="w", pady=(0, 14))
+        ttk.Button(emp.body, text="Open employee sign-in  →", style="Primary.TButton", command=self.open_employee).pack(anchor="w")
+        both = ttk.Frame(page); both.pack(fill="x", pady=(14, 0))
+        ttk.Button(both, text="Open both side by side", command=self.open_both).pack(side="left")
+        self.v_hub = tk.StringVar()
+        ttk.Label(page, textvariable=self.v_hub, style="Accent.TLabel").pack(anchor="w", pady=(16, 0))
+        self.refresh_hub()
+
+    def refresh_hub(self):
+        try:
+            now = time.time()
+            with LOCK: sessions = sum(1 for s in SESSIONS.values() if s.get("exp", 0) > now and s.get("abs_exp", 0) > now)
+            self.v_hub.set(f"Sign-ins waiting for approval: {count_pending_signins()}   ·   Active sessions: {sessions}   ·   Open windows: {len(self.portals)}")
+        except Exception: pass
+
+    def _hub_tick(self):
+        self.refresh_hub(); self._schedule("hub", 1500, self._hub_tick)
+
+    def _track(self, win):
+        self.portals.append(win); self.refresh_hub(); return win
+
+    def portal_closed(self, win):
+        if win in self.portals: self.portals.remove(win)
+
+    def _live(self, cls):
+        return next((w for w in self.portals if isinstance(w, cls) and w.winfo_exists()), None)
+
+    def open_employee(self, geometry=None):
+        win = self._track(EmployeePortal(self))
+        if geometry: win.geometry(geometry)
+        win.lift(); return win
+
+    def open_manager(self, geometry=None):
+        win = self._live(ManagerPortal)
+        if win is None:
+            win = self._track(ManagerPortal(self))
+            if geometry: win.geometry(geometry)
+        win.deiconify(); win.lift(); win.focus_force(); return win
+
+    def open_both(self):
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = max(860, min(1000, sw // 2 - 10)), max(640, min(780, sh - 120))
+        self.open_employee(f"{w}x{h}+0+20"); self.open_manager(f"{w}x{h}+{w + 8}+20")
+
+    def _show_bootstrap_credentials(self):
+        if not self.winfo_exists(): return
+        
+        lines = ["DEMO MODE - EMPLOYEE CREDENTIALS", ""]
+        lines.append("All passwords are shown in PLAINTEXT for demo/testing purposes.")
+        lines.append("Save these credentials for testing employee sign-in.")
+        lines.append("")
+        
+        # Show all demo users with plaintext passwords
+        for user in sorted(USERS.keys()):
+            role = USERS[user].get("role", "unknown")
+            secret = USERS[user].get("totp", "N/A")
+            # Get plaintext password from DEMO_PLAINTEXT_PASSWORDS
+            password = DEMO_PLAINTEXT_PASSWORDS.get(user, "<not available>")
+            lines.append(f"{user:<10} role={role:<12} password={password:<22} TOTP={secret}")
+        
+        win = tk.Toplevel(self); win.title("Demo credentials"); win.geometry("900x560"); win.transient(self); win.configure(background=WHITE)
+        band = ttk.Frame(win, style="Band.TFrame", padding=(20, 14)); band.pack(fill="x")
+        ttk.Label(band, text="Demo Mode - Employee Credentials", style="BandTitle.TLabel", font=(UI_FONT, 16, "bold")).pack(anchor="w")
+        ttk.Label(band, text="Passwords shown in plaintext for testing", style="BandSubtitle.TLabel").pack(anchor="w")
+        box = Panel(win, padding=8); box.pack(fill="both", expand=True, padx=18, pady=14)
+        txt = tk.Text(box.body, wrap="none", font=("Consolas", 10), background=WHITE, foreground=BLUE_TEXT, relief="flat", bd=0, highlightthickness=0)
+        txt.pack(fill="both", expand=True); txt.insert("1.0", "\n".join(lines)); txt.configure(state="disabled")
+        btn = ttk.Frame(win); btn.pack(fill="x", padx=18, pady=(0, 14))
+        def copy_all():
+            self.clipboard_clear(); self.clipboard_append("\n".join(lines)); messagebox.showinfo("Copied", "Credentials copied to the clipboard.", parent=win)
+        ttk.Button(btn, text="Copy all credentials", command=copy_all).pack(side="left")
+        ttk.Button(btn, text="Close", style="Primary.TButton", command=win.destroy).pack(side="right")
+
+    def on_close(self):
+        for win in list(self.portals):
+            try: win.close()
+            except Exception: pass
+        self._cancel_jobs()
+        self.destroy()

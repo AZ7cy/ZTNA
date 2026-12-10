@@ -1,0 +1,150 @@
+═══════════════════════════════════════════════════════════════════
+🚨 CRITICAL SECURITY INCIDENT - IMMEDIATE ACTION REQUIRED
+═══════════════════════════════════════════════════════════════════
+
+Your production TOTP secret was exposed in Git commit 3dba3b7:
+  Secret: KQ3WUH4T2PKKWY32UFLE4BVL2PBAT7XP (DO NOT USE ANYMORE!)
+
+═══════════════════════════════════════════════════════════════════
+⚠️  STEP 1: CHECK IF YOUR REPOSITORY IS PUBLIC (5 seconds)
+═══════════════════════════════════════════════════════════════════
+
+Go to: https://github.com/AZ7cy/ZTNA/settings
+
+Look for "Danger Zone" section at the bottom.
+Check "Change repository visibility" - does it say PUBLIC or PRIVATE?
+
+⚠️  IF PUBLIC: Anyone can see your secrets! Do ALL steps immediately.
+✅ IF PRIVATE: Lower risk, but still complete all steps as precaution.
+
+═══════════════════════════════════════════════════════════════════
+⚠️  STEP 2: REGENERATE YOUR TOTP SECRET (2 minutes)
+═══════════════════════════════════════════════════════════════════
+
+Open PowerShell or Command Prompt:
+
+cd C:\Users\Puja\Downloads\ZTNA\ztna_files
+python regenerate_production_totp.py
+
+This will:
+  1. Generate a NEW TOTP secret
+  2. Update your production account
+  3. Show you the new secret to add to your authenticator app
+
+⚠️  SAVE THE NEW SECRET IN YOUR AUTHENTICATOR APP!
+
+═══════════════════════════════════════════════════════════════════
+⚠️  STEP 3: CHANGE YOUR PRODUCTION PASSWORD (1 minute)
+═══════════════════════════════════════════════════════════════════
+
+Your password "Puja123" is also exposed. Change it:
+
+Option A: Run setup again (creates new user)
+  python setup_production.py
+
+Option B: Use the ZTNA Manager Console
+  1. Go to http://127.0.0.1:8443/manager
+  2. Login with Ztna / Ztna123
+  3. Change password for user "Puja"
+
+Use a STRONG password: 12+ chars, mixed case, numbers, symbols
+Example: TqR8$mK@pL9#Wx2Y
+
+═══════════════════════════════════════════════════════════════════
+⚠️  STEP 4: ROTATE TWILIO CREDENTIALS (3 minutes)
+═══════════════════════════════════════════════════════════════════
+
+Your Twilio SID and Token were mentioned in our conversation:
+  SID: ACf9396... (old credential - must rotate)
+  Token: bb19c93... (old credential - must rotate)
+
+Rotate them:
+  1. Go to https://console.twilio.com/
+  2. Account > API keys & tokens
+  3. Click "Create new Auth Token" or create API Key
+  4. Copy new credentials
+  5. Update .env file:
+       TWILIO_ACCOUNT_SID=your_new_sid
+       TWILIO_AUTH_TOKEN=your_new_token
+  6. Update .env.production with same values
+  7. Test: python test_twilio.py
+
+See ROTATE_CREDENTIALS.md for detailed steps.
+
+═══════════════════════════════════════════════════════════════════
+⚠️  STEP 5: PUSH SECURITY FIXES TO GITHUB (30 seconds)
+═══════════════════════════════════════════════════════════════════
+
+Push the security fixes:
+
+git push
+
+This removes the exposed test files from tracking.
+⚠️  NOTE: Old commits still contain secrets! See STEP 7 for cleanup.
+
+═══════════════════════════════════════════════════════════════════
+✅ STEP 6: ENABLE GITHUB SECRET SCANNING (1 minute)
+═══════════════════════════════════════════════════════════════════
+
+Prevent future incidents:
+
+1. Go to https://github.com/AZ7cy/ZTNA/settings/security_analysis
+2. Enable "Secret scanning"
+3. Enable "Push protection"
+
+This will block future commits with secrets.
+
+═══════════════════════════════════════════════════════════════════
+✅ STEP 7: CLEAN GIT HISTORY (OPTIONAL but RECOMMENDED)
+═══════════════════════════════════════════════════════════════════
+
+⚠️  WARNING: This rewrites history and requires force-push!
+
+Install git-filter-repo:
+  pip install git-filter-repo
+
+Remove files from entire history:
+  git filter-repo --path set_simple_password.py --invert-paths
+  git filter-repo --path test_production_login.py --invert-paths
+  git filter-repo --path reset_production_password.py --invert-paths
+
+Force push:
+  git push origin --force --all
+
+This removes secrets from Git history completely.
+
+═══════════════════════════════════════════════════════════════════
+✅ VERIFICATION - After completing all steps:
+═══════════════════════════════════════════════════════════════════
+
+Test your new credentials:
+
+1. Launch production mode:
+     START_ZTNA_GUI.bat
+     Select "Production Mode"
+
+2. Try logging in:
+     Username: Puja
+     Password: (your new strong password)
+     TOTP: (code from authenticator app with NEW secret)
+
+3. Should work! ✅
+
+If old TOTP still works, something went wrong - run regenerate script again.
+
+═══════════════════════════════════════════════════════════════════
+📚 DOCUMENTATION
+═══════════════════════════════════════════════════════════════════
+
+For detailed information, see:
+  - SECURITY_INCIDENT_REPORT.md (Full incident analysis)
+  - ROTATE_CREDENTIALS.md (Credential rotation guide)
+  - SECURITY_NOTICE.md (Security best practices)
+
+═══════════════════════════════════════════════════════════════════
+⏱️  ESTIMATED TIME: 10-15 minutes total
+═══════════════════════════════════════════════════════════════════
+
+START NOW! ⚠️
+
+═══════════════════════════════════════════════════════════════════

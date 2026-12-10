@@ -1,0 +1,489 @@
+════════════════════════════════════════════════════════════════════════════════
+  MFA SECURITY ALERTS FOR MANAGERS - COMPLETE ✅
+════════════════════════════════════════════════════════════════════════════════
+
+WHAT WAS ADDED
+────────────────────────────────────────────────────────────────────────────────
+
+✅ 7 MFA Alert Types with 3 Severity Levels
+✅ Multi-Channel Alert Delivery (Email, SMS, Webhook, GUI)
+✅ Real-Time Anomaly Detection
+✅ MFA Attempt History Tracking
+✅ Statistics and Reporting
+✅ Integration with Existing Alert System
+✅ Configuration Guide and Testing Procedures
+
+
+ALERT TYPES
+────────────────────────────────────────────────────────────────────────────────
+
+🔴 HIGH SEVERITY ALERTS
+   • MFA_REPEATED_FAILURES
+     - Trigger: 3+ failed verifications in 5 minutes
+     - Indicates: Brute force attack or account compromise
+     - Action: Immediate investigation required
+
+   • MFA_MAX_ATTEMPTS_EXCEEDED
+     - Trigger: User exceeds 3 attempts per code
+     - Indicates: Code issues or compromise attempt
+     - Action: Contact user, verify legitimate access
+
+🟡 MEDIUM SEVERITY ALERTS
+   • MFA_METHOD_SWITCHING
+     - Trigger: 2+ different MFA methods in 60 seconds
+     - Indicates: Possible MFA bypass attempt
+     - Action: Review user activity, verify intent
+
+   • MFA_RATE_LIMITED
+     - Trigger: Multiple code requests hit rate limit
+     - Indicates: Automated attack or user confusion
+     - Action: Monitor for continued suspicious behavior
+
+   • MFA_UNUSUAL_HOUR
+     - Trigger: Verification at 1 AM - 5 AM
+     - Indicates: Off-hours access (may be legitimate)
+     - Action: Verify user works night shift or on-call
+
+🔵 LOW SEVERITY ALERTS (Informational)
+   • MFA_FIRST_TIME_USE
+     - Trigger: User's first ever MFA verification
+     - Indicates: New user onboarding
+     - Action: Confirm proper user setup
+
+   • MFA_NEW_METHOD_USED
+     - Trigger: User tries new MFA method first time
+     - Indicates: User added new MFA method
+     - Action: Verify expected configuration change
+
+
+ALERT DELIVERY CHANNELS
+────────────────────────────────────────────────────────────────────────────────
+
+📧 EMAIL ALERTS
+   Configuration:
+      ZTNA_ALERT_EMAIL_ENABLED=1
+      ZTNA_ALERT_EMAILS=manager@company.com,security@company.com
+   
+   Features:
+      • HTML formatted with color-coded severity
+      • Detailed alert information in tables
+      • Emoji indicators (🚨 🔴 ⚠️ ℹ️)
+      • Plain text fallback
+      • Responsive design
+
+📱 SMS ALERTS
+   Configuration:
+      ZTNA_ALERT_SMS_ENABLED=1
+      ZTNA_ALERT_PHONES=+1234567890,+9876543210
+   
+   Features:
+      • Short messages (160 char limit)
+      • Severity indicators (!, !!, !!!)
+      • Essential information only
+      • Immediate delivery via Twilio
+
+🔔 WEBHOOK ALERTS
+   Configuration:
+      ZTNA_ALERT_WEBHOOK=https://hooks.slack.com/services/YOUR/WEBHOOK/URL
+   
+   Supported Platforms:
+      • Slack (native formatting)
+      • Microsoft Teams
+      • Discord
+      • Any webhook-compatible service
+
+🖥️ MANAGER CONSOLE ALERTS
+   Features:
+      • Real-time alert feed
+      • Unread badge counter
+      • Alert details with actions
+      • No configuration needed (automatic)
+
+
+DETECTION PATTERNS
+────────────────────────────────────────────────────────────────────────────────
+
+🔍 Brute Force Detection
+   Tracks: Failed verification attempts per user/method
+   Threshold: 3 failures in 5 minutes
+   Alert: HIGH - MFA_REPEATED_FAILURES
+
+🔍 Bypass Attempt Detection
+   Tracks: Rapid switching between MFA methods
+   Threshold: 2+ methods in 60 seconds
+   Alert: MEDIUM - MFA_METHOD_SWITCHING
+
+🔍 Automated Attack Detection
+   Tracks: Code request frequency
+   Threshold: Multiple requests within rate limit
+   Alert: MEDIUM - MFA_RATE_LIMITED
+
+🔍 Off-Hours Monitoring
+   Tracks: Verification time of day
+   Threshold: 1 AM - 5 AM verifications
+   Alert: MEDIUM - MFA_UNUSUAL_HOUR
+
+🔍 Anomaly Detection
+   Tracks: First-time usage patterns
+   Threshold: First verification or new method
+   Alert: LOW - MFA_FIRST_TIME_USE / MFA_NEW_METHOD_USED
+
+
+CONFIGURATION
+────────────────────────────────────────────────────────────────────────────────
+
+Quick Setup (.env.production):
+
+# Email Alerts
+ZTNA_ALERT_EMAIL_ENABLED=1
+ZTNA_ALERT_EMAILS=manager@company.com
+
+# SMS Alerts (uses existing Twilio config)
+ZTNA_ALERT_SMS_ENABLED=1
+ZTNA_ALERT_PHONES=+1234567890
+
+# Webhook (Slack/Teams/Discord)
+ZTNA_ALERT_WEBHOOK=https://hooks.slack.com/services/YOUR/WEBHOOK/URL
+
+# SMTP already configured for MFA:
+ZTNA_SMTP_HOST=smtp.gmail.com
+ZTNA_SMTP_PORT=587
+ZTNA_SMTP_USER=puja280106@gmail.com
+ZTNA_SMTP_PASS=your_app_password
+
+# Twilio already configured for MFA:
+TWILIO_ACCOUNT_SID=YOUR_TWILIO_ACCOUNT_SID
+TWILIO_AUTH_TOKEN=YOUR_TWILIO_AUTH_TOKEN
+TWILIO_FROM_NUMBER=+1234567890
+
+
+TESTING
+────────────────────────────────────────────────────────────────────────────────
+
+Test Email Alerts:
+   1. Add ZTNA_ALERT_EMAIL_ENABLED=1 and ZTNA_ALERT_EMAILS to .env.production
+   2. Launch Employee Portal
+   3. Fail MFA verification 3 times (enter wrong code)
+   4. Check manager's email for HIGH severity alert
+
+Test SMS Alerts:
+   1. Add ZTNA_ALERT_SMS_ENABLED=1 and ZTNA_ALERT_PHONES to .env.production
+   2. Fail MFA verification 3 times
+   3. Check phone for SMS alert
+
+Test Webhook:
+   1. Create Slack/Teams webhook
+   2. Add ZTNA_ALERT_WEBHOOK to .env.production
+   3. Fail MFA verification 3 times
+   4. Check Slack/Teams channel for alert
+
+Test Manager Console:
+   1. Launch Manager Console (Ztna/Ztna123)
+   2. Go to Alerts tab
+   3. Fail MFA verification 3 times in Employee Portal
+   4. Alert appears immediately in Manager Console
+
+
+STATISTICS & MONITORING
+────────────────────────────────────────────────────────────────────────────────
+
+User Statistics:
+   get_mfa_stats_for_user("username")
+   Returns:
+      • total_attempts
+      • successful
+      • failed
+      • methods_used
+      • last_attempt
+      • last_attempt_formatted
+
+System Statistics:
+   get_mfa_stats_summary()
+   Returns:
+      • total_users
+      • total_attempts
+      • successful
+      • failed
+      • success_rate
+      • recent_attempts_1h
+      • active_users
+
+Alert Delivery Status:
+   ALERT_STATS
+   Contains:
+      • sent (count)
+      • failed (count)
+      • last_error (message)
+
+
+CUSTOMIZATION
+────────────────────────────────────────────────────────────────────────────────
+
+Edit thresholds in ztna_lab/28b_mfa_alerts.py:
+
+# Alert after N failed attempts
+MFA_FAILED_ATTEMPTS_THRESHOLD = 3  # Default: 3
+
+# Within X seconds
+MFA_FAILED_ATTEMPTS_WINDOW = 300  # Default: 300 (5 minutes)
+
+# Rapid method switching window
+MFA_MULTIPLE_METHODS_WINDOW = 60  # Default: 60 seconds
+
+
+ALERT WORKFLOW
+────────────────────────────────────────────────────────────────────────────────
+
+User Action (e.g., 3 failed email verifications)
+   ↓
+28b_mfa_alerts.py detects pattern
+   • Tracks attempt history
+   • Checks thresholds
+   • Determines severity
+   ↓
+alert_manager_immediately() called
+   • Stores in database
+   • Publishes to GUI
+   • Queues notifications
+   ↓
+Notification Workers Process Queue
+   ├─→ Email Worker → Sends HTML email
+   ├─→ SMS Worker → Sends SMS via Twilio
+   └─→ Webhook Worker → Posts to Slack/Teams
+   ↓
+Manager Receives Alerts
+   • Email inbox
+   • Phone SMS
+   • Slack/Teams notification
+   • Manager Console GUI
+
+
+INTEGRATION WITH EXISTING ALERTS
+────────────────────────────────────────────────────────────────────────────────
+
+MFA alerts integrate seamlessly with existing alert system:
+
+Existing Alerts (30_enhanced_alerts.py):
+   • OFF_HOURS_ACCESS
+   • IMPOSSIBLE_TRAVEL
+   • MULTIPLE_DEVICE_ACCESS
+   • PRIVILEGE_ESCALATION_ATTEMPT
+   • RAPID_RESOURCE_SCANNING
+
+New MFA Alerts (28b_mfa_alerts.py):
+   • MFA_REPEATED_FAILURES
+   • MFA_MAX_ATTEMPTS_EXCEEDED
+   • MFA_METHOD_SWITCHING
+   • MFA_RATE_LIMITED
+   • MFA_UNUSUAL_HOUR
+   • MFA_FIRST_TIME_USE
+   • MFA_NEW_METHOD_USED
+
+All alerts use same delivery infrastructure:
+   • alert_manager_immediately()
+   • alert_notification_worker()
+   • send_alert_email()
+   • send_alert_sms()
+   • send_alert_webhook()
+
+
+FILES CREATED/MODIFIED
+────────────────────────────────────────────────────────────────────────────────
+
+✅ NEW:
+   • ztna_lab/28b_mfa_alerts.py           (MFA alert detection)
+   • MANAGER_ALERTS_SETUP.md              (Configuration guide)
+   • MFA_ALERTS_SUMMARY.txt               (This file)
+
+✅ MODIFIED:
+   • ztna.py                              (Added 28b to _SOURCE_PARTS)
+   • ztna_lab/28a_mfa_verification.py     (Integrated alert calls)
+
+
+EXAMPLE ALERTS
+────────────────────────────────────────────────────────────────────────────────
+
+📧 Email Alert Example:
+   ═══════════════════════════════════════════════════════════════
+   Subject: 🔴 ZTNA HIGH Alert: Mfa Repeated Failures
+   
+   ZTNA Security Alert
+   ═══════════════════════════════════════════════════════════════
+   Severity:    [HIGH]
+   Alert Type:  Mfa Repeated Failures
+   User:        alice
+   Device:      alice-laptop
+   Time:        2024-12-10 14:30:00
+   
+   Details:
+   User failed EMAIL verification 3 times in 5 minutes.
+   This may indicate a brute force attack or account compromise.
+   
+   Please review this alert immediately in the ZTNA Manager Console.
+   ═══════════════════════════════════════════════════════════════
+
+📱 SMS Alert Example:
+   ZTNA HIGH!!: MFA REPEATED FAILURES | User:alice | 
+   User failed EMAIL verification 3 times...
+
+🔔 Slack/Webhook Alert Example:
+   🚨 ZTNA HIGH Alert
+   
+   Type:     Mfa Repeated Failures
+   Severity: HIGH
+   User:     alice
+   Device:   alice-laptop
+   Details:  User failed EMAIL verification 3 times in 5 minutes...
+
+
+DEMO MODE
+────────────────────────────────────────────────────────────────────────────────
+
+For testing without real email/SMS delivery:
+
+   DEMO=1 or ZTNA_DEMO_OTP=1
+
+Console output shows alerts:
+   ══════════════════════════════════════════════════════════════
+   🚨 SECURITY ALERT - EMAIL NOTIFICATION
+   ══════════════════════════════════════════════════════════════
+   To: manager@company.com
+   Severity: HIGH
+   Type: MFA_REPEATED_FAILURES
+   User: alice
+   Device: alice-laptop
+   Details: User failed EMAIL verification 3 times...
+   ══════════════════════════════════════════════════════════════
+
+
+TROUBLESHOOTING
+────────────────────────────────────────────────────────────────────────────────
+
+Emails not received?
+   ✓ Check ZTNA_ALERT_EMAIL_ENABLED=1
+   ✓ Verify ZTNA_ALERT_EMAILS configured
+   ✓ Check SMTP settings (same as MFA email config)
+   ✓ Check spam folder
+
+SMS not received?
+   ✓ Check ZTNA_ALERT_SMS_ENABLED=1
+   ✓ Verify ZTNA_ALERT_PHONES with country codes
+   ✓ Check Twilio credentials (same as MFA SMS config)
+   ✓ Verify Twilio account has credits
+
+Webhooks not firing?
+   ✓ Verify ZTNA_ALERT_WEBHOOK URL
+   ✓ Check webhook is active in Slack/Teams
+   ✓ Test webhook manually with curl
+
+No alerts in console?
+   ✓ Restart Manager Console
+   ✓ Check Alerts tab (not Sign-in Requests)
+   ✓ Trigger test alert (fail MFA 3 times)
+
+
+SECURITY BEST PRACTICES
+────────────────────────────────────────────────────────────────────────────────
+
+1. ✓ Enable all alert channels for redundancy
+2. ✓ Monitor alerts daily in Manager Console
+3. ✓ Review alert statistics weekly
+4. ✓ Adjust thresholds based on false positive rate
+5. ✓ Document alert response procedures
+6. ✓ Test alert system monthly
+7. ✓ Keep contact information up to date
+8. ✓ Train managers on alert triage
+9. ✓ Integrate with SIEM via webhook
+10. ✓ Review and update rules quarterly
+
+
+MANAGER RESPONSE GUIDE
+────────────────────────────────────────────────────────────────────────────────
+
+HIGH Severity (Immediate Response):
+   • MFA_REPEATED_FAILURES
+     → Contact user immediately
+     → Check for account compromise
+     → Review recent activity
+     → Consider temporary account suspension
+
+   • MFA_MAX_ATTEMPTS_EXCEEDED
+     → Verify user is having issues (not attack)
+     → Assist user with MFA setup if needed
+     → Monitor for continued failures
+
+MEDIUM Severity (Review Within 1 Hour):
+   • MFA_METHOD_SWITCHING
+     → Check if user recently changed MFA
+     → Verify no other suspicious activity
+     → Contact user to confirm legitimate
+
+   • MFA_RATE_LIMITED
+     → Check if automated attack or user confusion
+     → Assist user if technical difficulties
+     → Monitor for escalation
+
+   • MFA_UNUSUAL_HOUR
+     → Verify user works off-hours
+     → Check for other anomalies
+     → Contact user if unexpected
+
+LOW Severity (Informational):
+   • MFA_FIRST_TIME_USE / MFA_NEW_METHOD_USED
+     → Confirm user onboarding was completed
+     → Verify MFA setup is correct
+     → No immediate action required
+
+
+SUCCESS INDICATORS
+────────────────────────────────────────────────────────────────────────────────
+
+✅ Alerts generated on suspicious MFA activity
+✅ Emails received with detailed information
+✅ SMS alerts for critical events
+✅ Webhooks posting to Slack/Teams
+✅ Manager Console shows real-time alerts
+✅ Statistics tracking working
+✅ Alert thresholds tuned appropriately
+✅ Managers responding to alerts within SLA
+✅ False positive rate acceptable
+✅ All alert channels redundant and reliable
+
+
+COMMITS
+────────────────────────────────────────────────────────────────────────────────
+
+Commit 0d77f53: "Implement comprehensive MFA security alerts for managers"
+   • Created 28b_mfa_alerts.py
+   • Integrated into 28a_mfa_verification.py
+   • Added to ztna.py _SOURCE_PARTS
+   • Created MANAGER_ALERTS_SETUP.md
+
+
+DOCUMENTATION
+────────────────────────────────────────────────────────────────────────────────
+
+📚 Read these files for more information:
+
+   • MANAGER_ALERTS_SETUP.md         (Complete configuration guide)
+   • EMAIL_SMS_MFA_IMPLEMENTATION.md (MFA implementation details)
+   • TEST_EMAIL_SMS_MFA.md           (MFA testing procedures)
+   • MFA_ALERTS_SUMMARY.txt          (This file)
+
+
+════════════════════════════════════════════════════════════════════════════════
+  STATUS: ✅ COMPLETE AND READY FOR PRODUCTION
+════════════════════════════════════════════════════════════════════════════════
+
+Manager alerts for MFA are fully implemented with:
+   ✅ 7 alert types covering all security scenarios
+   ✅ 4 delivery channels (Email, SMS, Webhook, GUI)
+   ✅ Real-time anomaly detection
+   ✅ Configurable thresholds
+   ✅ Statistics and reporting
+   ✅ Demo mode for testing
+   ✅ Comprehensive documentation
+
+Your ZTNA system now provides complete visibility into MFA security events!
+
+════════════════════════════════════════════════════════════════════════════════

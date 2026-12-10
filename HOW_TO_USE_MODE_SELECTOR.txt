@@ -1,0 +1,114 @@
+==============================================================================
+                   HOW TO USE THE MODE SELECTOR DIALOG
+==============================================================================
+
+When you launch the GUI, you'll see this dialog:
+
+┌────────────────────────────────────────────────────────┐
+│          ZTNA Lab - Select Mode                        │
+│          Choose which mode to start                    │
+├────────────────────────────────────────────────────────┤
+│                                                        │
+│  🧪 Demo Mode                                          │
+│  ○ Demo Mode (Testing & Learning)                     │  ← Click here to SELECT
+│    • 20 pre-made test users                          │
+│    • Passwords visible (not hashed)                  │
+│                                                        │
+│  🚀 Production Mode                                    │
+│  ○ Production Mode (Real Deployment)                  │  ← Or click here to SELECT
+│    • Real user accounts                              │
+│    • Secure password hashing                         │
+│                                                        │
+│                      [Cancel]  [Start ZTNA]            │  ← Then click here to LAUNCH
+└────────────────────────────────────────────────────────┘
+
+==============================================================================
+STEPS TO USE:
+==============================================================================
+
+1. LAUNCH the GUI:
+   cd c:\Users\Puja\Downloads\ZTNA\ztna_files
+   python ztna.py gui
+
+2. MODE SELECTOR appears (small window, 600x450)
+
+3. CLICK on a radio button to SELECT your mode:
+   • Click "○ Demo Mode" for testing with 20 users
+   • Click "○ Production Mode" for real deployment
+
+4. CLICK the "Start ZTNA" button at the bottom
+   • This actually launches the chosen mode
+   • Just clicking the radio button doesn't launch anything!
+
+5. GUI will start in the selected mode
+
+==============================================================================
+WHAT EACH BUTTON DOES:
+==============================================================================
+
+Radio Buttons (○):
+  - Just SELECT which mode you want
+  - Clicking them does NOT launch anything
+  - You MUST click "Start ZTNA" after selecting
+
+"Start ZTNA" Button:
+  - Actually LAUNCHES the GUI in selected mode
+  - This is what starts the application
+  - Blue button on the right side
+
+"Cancel" Button:
+  - Exits without starting anything
+  - Gray button on the right side
+
+==============================================================================
+DEMO MODE vs PRODUCTION MODE:
+==============================================================================
+
+After clicking "Start ZTNA":
+
+DEMO MODE:
+  ✓ Launches main GUI
+  ✓ Shows credentials popup with PLAINTEXT passwords
+  ✓ 20 test users available
+  ✓ Data in desktop_data_gui/
+  ✓ Localhost only (127.0.0.1)
+
+PRODUCTION MODE:
+  ✓ Launches main GUI
+  ✓ NO credentials popup (passwords are hashed)
+  ✓ Uses your real users from setup wizard
+  ✓ Data in production_data/
+  ✓ Network-ready configuration
+
+==============================================================================
+TROUBLESHOOTING:
+==============================================================================
+
+"I clicked the radio button but nothing happened!"
+  → That's normal! You need to click "Start ZTNA" button too.
+
+"The dialog disappeared but GUI didn't start!"
+  → You might have clicked "Cancel" instead of "Start ZTNA"
+  → Run python ztna.py gui again
+
+"I don't see the mode selector!"
+  → Check if production setup exists (.env.production)
+  → If no production, it goes directly to demo mode
+  → Run: python test_mode_selector.py to check
+
+"I want to skip the selector and go directly to demo"
+  → Use: START_DEMO.bat instead
+  → This forces demo mode without asking
+
+==============================================================================
+QUICK REFERENCE:
+==============================================================================
+
+Command                Action
+-------                ------
+python ztna.py gui     Shows mode selector (if production exists)
+START_DEMO.bat         Direct to demo (no selector)
+START_ZTNA_GUI.bat     Shows mode selector (if production exists)
+SELECT_MODE.bat        Menu to choose mode or run setup
+
+==============================================================================
