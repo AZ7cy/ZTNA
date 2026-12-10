@@ -44,8 +44,8 @@ CREDENTIALS SECURITY:
 ═══════════════════════════════════════════════════════════════
 
 Twilio:
-  - SID: ACf9396... (old credential)
-  - Token: bb19c93... (old credential)
+  - SID: ACxxxxxx... (old credential)
+  - Token: xxxxxxxx... (old credential)
   - Status: ⚠️ SHOULD ROTATE (mentioned in conversation)
   - Action: Follow ROTATE_CREDENTIALS.md
 
