@@ -55,8 +55,8 @@ Example: TqR8$mK@pL9#Wx2Y
 ═══════════════════════════════════════════════════════════════════
 
 Your Twilio SID and Token were mentioned in our conversation:
-  SID: ACf9396... (old credential - must rotate)
-  Token: bb19c93... (old credential - must rotate)
+  SID: ACxxxxxx... (old credential - must rotate)
+  Token: xxxxxxxx... (old credential - must rotate)
 
 Rotate them:
   1. Go to https://console.twilio.com/

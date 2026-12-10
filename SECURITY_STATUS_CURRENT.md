@@ -72,8 +72,8 @@ Secret: KQ3WUH4T2PKKWY32UFLE4BVL2PBAT7XP (production TOTP)
 |------------|---------------|--------|--------|
 | Production TOTP | KQ3WUH... | ⚠️ EXPOSED | Run `regenerate_production_totp.py` |
 | Production Password | Puja123 | ⚠️ EXPOSED | Change via setup or manager console |
-| Twilio SID | ACf9396... | ⚠️ MENTIONED | Rotate in Twilio Console |
-| Twilio Token | bb19c93... | ⚠️ MENTIONED | Rotate in Twilio Console |
+| Twilio SID | ACxxxxxx... | ⚠️ MENTIONED | Rotate in Twilio Console |
+| Twilio Token | xxxxxxxx... | ⚠️ MENTIONED | Rotate in Twilio Console |
 
 **Until you rotate these, they can still be used by anyone who saw them!**
 

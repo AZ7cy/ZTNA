@@ -79,7 +79,7 @@ Priority 5: Test everything (2 minutes)
    Location: Multiple test files
    Impact: Login credentials known
 
-3. Twilio SID & Token: ACf9396... / bb19c93...
+3. Twilio SID & Token: ACxxxxxx... / xxxxxxxx...
    Impact: Can send SMS from your account
 
 ═══════════════════════════════════════════════════════════════════

@@ -149,8 +149,8 @@ If regeneration script fails:
 Exposed Secrets:
   - Production TOTP: KQ3WUH... (HIGH SEVERITY) ⚠️
   - Production Password: Puja123 (MEDIUM SEVERITY) ⚠️
-  - Twilio SID: ACf9396... (MEDIUM SEVERITY) ⚠️
-  - Twilio Token: bb19c93... (HIGH SEVERITY) ⚠️
+  - Twilio SID: ACxxxxxx... (MEDIUM SEVERITY) ⚠️
+  - Twilio Token: xxxxxxxx... (HIGH SEVERITY) ⚠️
 
 Impact if repository is PUBLIC:
   - Full account compromise possible
