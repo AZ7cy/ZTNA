@@ -451,3 +451,10 @@ def init_runtime(mode, *, asgi=False):
             start_alert_notification_worker()
         except Exception as e:
             logger.warning(f"Failed to start alert notification worker: {e}")
+    
+    # Start cross-device notification server for real-time GUI events
+    if mode in {"gui", "server", "enterprise"}:
+        try:
+            start_notification_server()
+        except Exception as e:
+            logger.warning(f"Failed to start notification server: {e}")

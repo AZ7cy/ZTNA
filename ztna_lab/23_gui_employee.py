@@ -16,6 +16,11 @@ class EmployeePortal(PortalWindow):
         self._mfa_device = None
         self._mfa_location = None
         self._mfa_steps_completed = set()  # Track which MFA steps are done
+        
+        # Start notification client for cross-device GUI events
+        self.notification_client = NotificationClient(self._handle_remote_notification)
+        self.notification_client.start()
+        
         self._show_login()
 
     # ---- sign-in form
@@ -564,6 +569,44 @@ class EmployeePortal(PortalWindow):
             self.app.refresh_hub(); self._show_login()
 
     def close(self):
+    
+    def _handle_remote_notification(self, event_data):
+        """
+        Handle cross-device notification from NotificationClient.
+        
+        This is called from the notification client's background thread when
+        an event is broadcast from another device. We need to trigger a refresh
+        on the Tk main thread.
+        """
+        try:
+            kind = event_data.get('kind', '')
+            
+            # Refresh for alert events that might affect employee
+            if kind.startswith(("alert-", "sessions-", "device-", "stepup-")):
+                # Schedule refresh on main thread
+                if self.winfo_exists():
+                    self.after(0, self._safe_refresh_session)
+                    logger.debug(f"Remote notification received (employee): {kind}")
+        except Exception as e:
+            logger.error(f"Error handling remote notification (employee): {e}")
+    
+    def _safe_refresh_session(self):
+        """Safe session refresh wrapper that handles exceptions"""
+        try:
+            if self.winfo_exists() and self.engine.session:
+                # Refresh session-related UI elements
+                self._refresh_session()
+        except (tk.TclError, sqlite3.Error) as e:
+            logger.warning(f"Session refresh error: {e}")
+
+    def close(self):
+        # Stop notification client
+        if hasattr(self, 'notification_client'):
+            try:
+                self.notification_client.stop()
+            except Exception as e:
+                logger.warning(f"Error stopping notification client (employee): {e}")
+        
         try:
             if self.request_id and not self.engine.session: cancel_signin_request(self.request_id)
             if self.engine.session: self.engine.logout()

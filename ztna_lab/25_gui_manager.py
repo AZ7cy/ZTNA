@@ -12,6 +12,11 @@ class ManagerPortal(PortalWindow):
         super().__init__(app, "ZTNA Access Workspace — Manager Console", "1180x780", (940, 640))
         self.manager_user = None
         self._seen_pending = set()
+        
+        # Start notification client for cross-device GUI events
+        self.notification_client = NotificationClient(self._handle_remote_notification)
+        self.notification_client.start()
+        
         self._show_login()
 
     def _show_login(self):
@@ -743,6 +748,34 @@ class ManagerPortal(PortalWindow):
             except (tk.TclError, sqlite3.Error): pass
         else:
             self._schedule("event-watch", 100, self._watch_gui_events)
+    
+    def _handle_remote_notification(self, event_data):
+        """
+        Handle cross-device notification from NotificationClient.
+        
+        This is called from the notification client's background thread when
+        an event is broadcast from another device. We need to trigger a refresh
+        on the Tk main thread.
+        """
+        try:
+            kind = event_data.get('kind', '')
+            
+            # Only refresh for relevant event types
+            if kind.startswith(("signin-", "exception-", "sessions-", "device-", "stepup-", "incident-", "alert-")):
+                # Schedule refresh on main thread
+                if self.winfo_exists():
+                    self.after(0, self._safe_refresh)
+                    logger.debug(f"Remote notification received: {kind}")
+        except Exception as e:
+            logger.error(f"Error handling remote notification: {e}")
+    
+    def _safe_refresh(self):
+        """Safe refresh wrapper that handles exceptions"""
+        try:
+            if self.winfo_exists() and self.manager_user:
+                self._refresh()
+        except (tk.TclError, sqlite3.Error) as e:
+            logger.warning(f"Refresh error: {e}")
 
     def _sign_out(self):
         if self.manager_user:
@@ -751,6 +784,13 @@ class ManagerPortal(PortalWindow):
         self.manager_user = None; self._show_login()
 
     def close(self):
+        # Stop notification client
+        if hasattr(self, 'notification_client'):
+            try:
+                self.notification_client.stop()
+            except Exception as e:
+                logger.warning(f"Error stopping notification client: {e}")
+        
         if self.manager_user: self._sign_out_quiet()
         super().close()
 

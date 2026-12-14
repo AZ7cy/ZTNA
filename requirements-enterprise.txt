@@ -11,3 +11,5 @@ cryptography>=42.0
 # Extended MFA and alert notifications
 twilio>=9.0.0
 pillow>=10.0.0
+# Cross-device real-time GUI notifications
+websockets>=11.0

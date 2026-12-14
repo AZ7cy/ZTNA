@@ -83,6 +83,7 @@ _SOURCE_PARTS = (
     "28b_mfa_alerts.py",
     "29_alert_notifications.py",
     "30_enhanced_alerts.py",
+    "30_notification_server.py",
 )
 
 
