@@ -51,7 +51,13 @@ class ManagerPortal(PortalWindow):
                 logger.error(f"Failed to track manager login attempt: {e}")
             # Alert on failed manager login attempt
             try:
-                details = f"Failed login attempt to Manager Console with username '{u or 'empty'}'. Invalid credentials provided."
+                current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+                details = (f"[FAILED] Manager Console login attempt via GUI.\n"
+                          f"Username attempted: {u or 'empty'}\n"
+                          f"Time: {current_time}\n"
+                          f"IP Address: 127.0.0.1\n"
+                          f"Interface: Desktop GUI\n"
+                          f"Action: Monitor for suspicious activity")
                 alert_manager_immediately("HIGH", "MANAGER_LOGIN_FAILED", u or "unknown", "manager-desktop", details)
                 logger.warning(f"Manager Console login failed: username={u or 'unknown'}")
             except Exception as e:
@@ -68,7 +74,14 @@ class ManagerPortal(PortalWindow):
             logger.error(f"Failed to track manager login: {e}")
         # Alert on successful manager login
         try:
-            details = f"Manager Console login successful for user '{u}'. Full administrative access granted."
+            current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+            details = (f"[SUCCESS] Manager Console login successful via GUI.\n"
+                      f"Username: {u}\n"
+                      f"Time: {current_time}\n"
+                      f"IP Address: 127.0.0.1\n"
+                      f"Interface: Desktop GUI\n"
+                      f"Session expires in: 8 hours\n"
+                      f"Action: Verify this was authorized access")
             alert_manager_immediately("MEDIUM", "MANAGER_LOGIN_SUCCESS", u, "manager-desktop", details)
             logger.info(f"Manager Console login successful: username={u}")
         except Exception as e:
