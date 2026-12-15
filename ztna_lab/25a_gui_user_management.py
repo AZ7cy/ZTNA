@@ -14,23 +14,44 @@ def _save_users_file():
 def _add_user_dialog_impl(manager_portal):
     """Show dialog to add a new user - implementation for ManagerPortal"""
     dialog = tk.Toplevel(manager_portal)
-    dialog.title("Add New User")
-    dialog.geometry("520x700")
+    dialog.title("ZTNA - Add New User")
+    dialog.geometry("600x750")
     dialog.transient(manager_portal)
     dialog.grab_set()
     
+    # Main container
+    main_container = ttk.Frame(dialog)
+    main_container.pack(fill="both", expand=True)
+    
     # Content frame with scrollbar
-    canvas = tk.Canvas(dialog)
-    scrollbar = ttk.Scrollbar(dialog, orient="vertical", command=canvas.yview)
+    canvas = tk.Canvas(main_container, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(main_container, orient="vertical", command=canvas.yview)
     content = ttk.Frame(canvas, padding=20)
     
     canvas.configure(yscrollcommand=scrollbar.set)
     scrollbar.pack(side="right", fill="y")
     canvas.pack(side="left", fill="both", expand=True)
-    canvas.create_window((0, 0), window=content, anchor="nw")
+    canvas_window = canvas.create_window((0, 0), window=content, anchor="nw")
     
-    # Header
-    ttk.Label(content, text="Add New Employee", font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
+    # Update scroll region when content changes
+    def on_configure(event):
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        # Also update the width of the canvas window
+        canvas.itemconfig(canvas_window, width=canvas.winfo_width())
+    
+    content.bind("<Configure>", on_configure)
+    canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width))
+    
+    # Mouse wheel scrolling
+    def on_mousewheel(event):
+        canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+    canvas.bind_all("<MouseWheel>", on_mousewheel)
+    
+    # Header with logo placeholder
+    header_frame = ttk.Frame(content)
+    header_frame.pack(fill="x", pady=(0, 20))
+    ttk.Label(header_frame, text="🔐 ZTNA", font=(UI_FONT, 16, "bold"), foreground=BLUE).pack(side="left")
+    ttk.Label(header_frame, text="Add New Employee", font=(UI_FONT, 14, "bold")).pack(side="left", padx=(10, 0))
     
     # Form fields
     # Username
@@ -132,9 +153,27 @@ def _add_user_dialog_impl(manager_portal):
     content.update_idletasks()
     canvas.configure(scrollregion=canvas.bbox("all"))
     
-    # Buttons at bottom
-    btn_frame = ttk.Frame(content)
-    btn_frame.pack(fill="x", pady=(20, 0))
+    # Facial Recognition Enrollment Option (NEW)
+    ttk.Separator(content).pack(fill="x", pady=(10, 10))
+    ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_enroll_face = tk.BooleanVar(value=False)
+    ttk.Checkbutton(content, text="Enroll face now (Windows Hello will open for face capture)", 
+                   variable=v_enroll_face).pack(anchor="w", pady=2)
+    ttk.Label(content, text="If unchecked, user will enroll face on first login", 
+              style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
+    
+    # Update scroll region after all content added
+    content.update_idletasks()
+    canvas.configure(scrollregion=canvas.bbox("all"))
+    
+    # BUTTONS OUTSIDE SCROLLABLE AREA
+    button_container = ttk.Frame(dialog, padding=(10, 10))
+    button_container.pack(side="bottom", fill="x")
+    
+    ttk.Separator(button_container).pack(fill="x", pady=(0, 10))
+    
+    btn_frame = ttk.Frame(button_container)
+    btn_frame.pack(fill="x")
     
     def save_user():
         # Validate required fields
@@ -226,6 +265,34 @@ def _add_user_dialog_impl(manager_portal):
             _save_users_file()
             save_persisted_devices()  # Save devices file
             
+            # Optional: Face enrollment NOW if requested
+            if v_enroll_face.get() and not DEMO:
+                # Close dialog first to show face enrollment
+                dialog.withdraw()
+                
+                try:
+                    success, message = enroll_face_interactive(username)
+                    if success:
+                        # Update user record with enrollment
+                        USERS[username]["face_enrolled"] = True
+                        USERS[username]["face_enrolled_at"] = time.time()
+                        _save_users_file()
+                        messagebox.showinfo("Face Enrolled", 
+                                          f"Face enrolled successfully for {username}!\n\n{message}", 
+                                          parent=manager_portal)
+                    else:
+                        messagebox.showwarning("Face Enrollment Failed",
+                                             f"User created but face enrollment failed:\n{message}\n\n"
+                                             "User can enroll face on first login.",
+                                             parent=manager_portal)
+                except Exception as e:
+                    messagebox.showerror("Face Enrollment Error",
+                                       f"User created but face enrollment error:\n{str(e)}\n\n"
+                                       "User can enroll face on first login.",
+                                       parent=manager_portal)
+                
+                dialog.deiconify()
+            
             # Show TOTP secret to manager
             info_dialog = tk.Toplevel(dialog)
             info_dialog.title("User Created Successfully")
@@ -295,3 +362,171 @@ def _delete_user_impl(manager_portal, username):
     except Exception as e:
         messagebox.showerror("Error", f"Failed to delete user: {str(e)}", parent=manager_portal)
         return False
+
+def _edit_user_dialog_impl(manager_portal, username):
+    """Show dialog to edit an existing user - implementation for ManagerPortal"""
+    if username not in USERS:
+        messagebox.showerror("Error", f"User '{username}' not found", parent=manager_portal)
+        return
+    
+    user_data = USERS[username]
+    
+    dialog = tk.Toplevel(manager_portal)
+    dialog.title(f"ZTNA - Edit User: {username}")
+    dialog.geometry("600x700")
+    dialog.transient(manager_portal)
+    dialog.grab_set()
+    
+    # Main container
+    main_container = ttk.Frame(dialog)
+    main_container.pack(fill="both", expand=True)
+    
+    # Content frame with scrollbar
+    canvas = tk.Canvas(main_container, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(main_container, orient="vertical", command=canvas.yview)
+    content = ttk.Frame(canvas, padding=20)
+    
+    canvas.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+    canvas_window = canvas.create_window((0, 0), window=content, anchor="nw")
+    
+    # Update scroll region
+    def on_configure(event):
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.itemconfig(canvas_window, width=canvas.winfo_width())
+    
+    content.bind("<Configure>", on_configure)
+    canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width))
+    
+    # Mouse wheel scrolling
+    def on_mousewheel(event):
+        canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+    canvas.bind_all("<MouseWheel>", on_mousewheel)
+    
+    # Header
+    header_frame = ttk.Frame(content)
+    header_frame.pack(fill="x", pady=(0, 20))
+    ttk.Label(header_frame, text="🔐 ZTNA", font=(UI_FONT, 16, "bold"), foreground=BLUE).pack(side="left")
+    ttk.Label(header_frame, text=f"Edit User: {username}", font=(UI_FONT, 14, "bold")).pack(side="left", padx=(10, 0))
+    
+    # First Name
+    ttk.Label(content, text="First Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_first = tk.StringVar(value=user_data.get("first_name", ""))
+    ttk.Entry(content, textvariable=v_first, width=50).pack(fill="x", pady=(0, 12))
+    
+    # Last Name
+    ttk.Label(content, text="Last Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_last = tk.StringVar(value=user_data.get("last_name", ""))
+    ttk.Entry(content, textvariable=v_last, width=50).pack(fill="x", pady=(0, 12))
+    
+    # Email
+    ttk.Label(content, text="Email *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_email = tk.StringVar(value=user_data.get("email", ""))
+    ttk.Entry(content, textvariable=v_email, width=50).pack(fill="x", pady=(0, 12))
+    
+    # Phone
+    ttk.Label(content, text="Phone", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_phone = tk.StringVar(value=user_data.get("phone", ""))
+    ttk.Entry(content, textvariable=v_phone, width=50).pack(fill="x", pady=(0, 12))
+    
+    # Role
+    ttk.Label(content, text="Role *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_role = tk.StringVar(value=user_data.get("role", "employee"))
+    ttk.Combobox(content, textvariable=v_role, values=list(ROLES.keys()), state="readonly", width=47).pack(fill="x", pady=(0, 12))
+    
+    # Work Shift
+    ttk.Label(content, text="Work Shift *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    v_shift = tk.StringVar(value=user_data.get("shift", "normal"))
+    shift_frame = ttk.Frame(content)
+    shift_frame.pack(fill="x", pady=(0, 12))
+    ttk.Radiobutton(shift_frame, text="Normal (9 AM - 5 PM)", variable=v_shift, value="normal").pack(anchor="w")
+    ttk.Radiobutton(shift_frame, text="Day Shift (6 AM - 2 PM)", variable=v_shift, value="day").pack(anchor="w")
+    ttk.Radiobutton(shift_frame, text="Night Shift (10 PM - 6 AM)", variable=v_shift, value="night").pack(anchor="w")
+    
+    # MFA Methods
+    ttk.Label(content, text="MFA Methods *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    mfa_frame = ttk.Frame(content)
+    mfa_frame.pack(fill="x", pady=(0, 12))
+    current_mfa = user_data.get("mfa_methods", ["totp"])
+    v_totp = tk.BooleanVar(value="totp" in current_mfa)
+    v_email_mfa = tk.BooleanVar(value="email" in current_mfa)
+    v_sms = tk.BooleanVar(value="sms" in current_mfa)
+    ttk.Checkbutton(mfa_frame, text="TOTP (Authenticator App)", variable=v_totp).pack(anchor="w")
+    ttk.Checkbutton(mfa_frame, text="Email Verification", variable=v_email_mfa).pack(anchor="w")
+    ttk.Checkbutton(mfa_frame, text="SMS Verification", variable=v_sms).pack(anchor="w")
+    
+    # Face Enrollment Status
+    ttk.Separator(content).pack(fill="x", pady=(10, 10))
+    face_enrolled = user_data.get("face_enrolled", False)
+    face_status = "✅ Enrolled" if face_enrolled else "❌ Not Enrolled"
+    ttk.Label(content, text=f"Facial Recognition: {face_status}", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    
+    if not face_enrolled and not DEMO:
+        ttk.Button(content, text="Enroll Face Now", command=lambda: _enroll_face_for_user(dialog, username)).pack(anchor="w", pady=(0, 12))
+    elif face_enrolled:
+        ttk.Button(content, text="Re-enroll Face", command=lambda: _enroll_face_for_user(dialog, username)).pack(anchor="w", pady=(0, 12))
+    
+    content.update_idletasks()
+    canvas.configure(scrollregion=canvas.bbox("all"))
+    
+    # BUTTONS OUTSIDE SCROLLABLE AREA
+    button_container = ttk.Frame(dialog, padding=(10, 10))
+    button_container.pack(side="bottom", fill="x")
+    ttk.Separator(button_container).pack(fill="x", pady=(0, 10))
+    btn_frame = ttk.Frame(button_container)
+    btn_frame.pack(fill="x")
+    
+    def save_changes():
+        # Validate
+        if not v_first.get().strip() or not v_last.get().strip() or not v_email.get().strip():
+            messagebox.showerror("Error", "First name, last name, and email are required", parent=dialog)
+            return
+        
+        # Collect MFA methods
+        mfa_methods = []
+        if v_totp.get(): mfa_methods.append("totp")
+        if v_email_mfa.get(): mfa_methods.append("email")
+        if v_sms.get(): mfa_methods.append("sms")
+        
+        if not mfa_methods:
+            messagebox.showerror("Error", "At least one MFA method must be selected", parent=dialog)
+            return
+        
+        # Update user data
+        try:
+            USERS[username]["first_name"] = v_first.get().strip()
+            USERS[username]["last_name"] = v_last.get().strip()
+            USERS[username]["email"] = v_email.get().strip()
+            USERS[username]["phone"] = v_phone.get().strip()
+            USERS[username]["role"] = v_role.get()
+            USERS[username]["shift"] = v_shift.get()
+            USERS[username]["mfa_methods"] = mfa_methods
+            _save_users_file()
+            
+            messagebox.showinfo("Success", f"User '{username}' updated successfully", parent=dialog)
+            dialog.destroy()
+            manager_portal._refresh_users_tree()
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to update user: {str(e)}", parent=dialog)
+    
+    ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="right", padx=(6, 0))
+    ttk.Button(btn_frame, text="Save Changes", style="Primary.TButton", command=save_changes).pack(side="right")
+
+def _enroll_face_for_user(parent_dialog, username):
+    """Enroll or re-enroll face for a user"""
+    parent_dialog.withdraw()
+    
+    try:
+        success, message = enroll_face_interactive(username)
+        if success:
+            USERS[username]["face_enrolled"] = True
+            USERS[username]["face_enrolled_at"] = time.time()
+            _save_users_file()
+            messagebox.showinfo("Success", f"Face enrolled successfully for {username}!", parent=parent_dialog)
+        else:
+            messagebox.showerror("Failed", f"Face enrollment failed:\n{message}", parent=parent_dialog)
+    except Exception as e:
+        messagebox.showerror("Error", f"Face enrollment error:\n{str(e)}", parent=parent_dialog)
+    finally:
+        parent_dialog.deiconify()

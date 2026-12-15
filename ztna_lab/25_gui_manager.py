@@ -383,6 +383,7 @@ class ManagerPortal(PortalWindow):
         ttk.Label(top, text="User Management", style="Section.TLabel").pack(side="left")
         btn_bar = ttk.Frame(top); btn_bar.pack(side="right")
         ttk.Button(btn_bar, text="Add User", style="Primary.TButton", command=self._add_user_dialog).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_bar, text="Edit Selected", command=self._edit_user).pack(side="left", padx=(0, 6))
         ttk.Button(btn_bar, text="Delete Selected", command=self._delete_user).pack(side="left")
         
         # Users tree
@@ -409,6 +410,16 @@ class ManagerPortal(PortalWindow):
     def _add_user_dialog(self):
         """Show dialog to add a new user"""
         _add_user_dialog_impl(self)
+
+    def _edit_user(self):
+        """Edit selected user"""
+        sel = self.users_tree.selection()
+        if not sel:
+            messagebox.showinfo("Edit User", "Please select a user to edit", parent=self)
+            return
+        
+        username = self.users_tree.item(sel[0])["values"][0]
+        _edit_user_dialog_impl(self, username)
 
     def _delete_user(self):
         """Delete selected user"""
