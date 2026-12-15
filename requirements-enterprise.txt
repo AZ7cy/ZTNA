@@ -14,7 +14,5 @@ pillow>=10.0.0
 # Cross-device real-time GUI notifications
 websockets>=11.0
 
-# Facial recognition with liveness detection
-opencv-python>=4.8.0
-dlib>=19.24.0
-face_recognition>=1.3.0
+# Windows Hello facial recognition (no additional dependencies - built into Windows)
+# Note: Facial recognition uses Windows Hello API (Windows 10/11 only)
