@@ -168,12 +168,16 @@ class App(_PortalUI, tk.Tk):
             from PIL import Image, ImageTk
             import os
             
+            # Get the actual directory where this code file is located
+            code_dir = os.path.dirname(os.path.abspath(__file__))
+            base_dir = os.path.dirname(code_dir)  # Go up one level from ztna_lab
+            
             # Try multiple possible paths for the logo
             possible_paths = [
+                os.path.join(base_dir, "assets", "ztna_gui_logo.png"),  # ztna_files/assets/
                 os.path.join(DATA_DIR, "..", "assets", "ztna_gui_logo.png"),
                 os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),
-                os.path.abspath("assets/ztna_gui_logo.png"),
-                os.path.join(os.path.dirname(__file__), "..", "assets", "ztna_gui_logo.png")
+                "assets/ztna_gui_logo.png"
             ]
             
             logo_path = None
@@ -209,6 +213,7 @@ class App(_PortalUI, tk.Tk):
             else:
                 logger.warning(f"Logo file not found in any of these paths: {possible_paths}")
                 print(f"⚠️ Logo file ztna_gui_logo.png not found")
+                print(f"   Searched: {base_dir}/assets/ztna_gui_logo.png")
                 
         except ImportError as e:
             logger.error(f"PIL/Pillow not installed: {e}")
