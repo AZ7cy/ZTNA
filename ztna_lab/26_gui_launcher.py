@@ -162,44 +162,68 @@ class App(_PortalUI, tk.Tk):
         # Logo and title section at the top
         logo_section = ttk.Frame(page); logo_section.pack(fill="x", pady=(0, 20))
         
-        # Try to load and display the logo using PIL for better PNG support
+        # LOGO: Try to load and display the ZTNA logo
+        logo_loaded = False
         try:
             from PIL import Image, ImageTk
+            import os
+            
             # Try multiple possible paths for the logo
             possible_paths = [
                 os.path.join(DATA_DIR, "..", "assets", "ztna_gui_logo.png"),
                 os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),
-                "assets/ztna_gui_logo.png"
+                os.path.abspath("assets/ztna_gui_logo.png"),
+                os.path.join(os.path.dirname(__file__), "..", "assets", "ztna_gui_logo.png")
             ]
+            
             logo_path = None
             for path in possible_paths:
-                if os.path.exists(path):
-                    logo_path = path
+                abs_path = os.path.abspath(path)
+                if os.path.exists(abs_path):
+                    logo_path = abs_path
+                    logger.info(f"Logo found at: {logo_path}")
                     break
             
             if logo_path:
-                # Load image with PIL and resize to reasonable size
+                # Load image with PIL
                 pil_img = Image.open(logo_path)
+                logger.info(f"Logo loaded: {pil_img.size} {pil_img.format}")
+                
                 # Resize to fit nicely in the UI (max width 400px)
                 display_width = 400
                 aspect_ratio = pil_img.height / pil_img.width
                 display_height = int(display_width * aspect_ratio)
                 pil_img = pil_img.resize((display_width, display_height), Image.LANCZOS)
                 
+                # Convert to PhotoImage
                 logo_img = ImageTk.PhotoImage(pil_img)
+                
+                # Create label and pack
                 logo_label = ttk.Label(logo_section, image=logo_img)
-                logo_label.image = logo_img  # Keep a reference to prevent garbage collection
+                logo_label.image = logo_img  # CRITICAL: Keep reference to prevent garbage collection
                 logo_label.pack(anchor="center", pady=(10, 10))
+                
+                logo_loaded = True
+                logger.info("✓ Logo displayed successfully")
+                print("✓ ZTNA Logo loaded and displayed")
+            else:
+                logger.warning(f"Logo file not found in any of these paths: {possible_paths}")
+                print(f"⚠️ Logo file ztna_gui_logo.png not found")
+                
+        except ImportError as e:
+            logger.error(f"PIL/Pillow not installed: {e}")
+            print(f"⚠️ LOGO ERROR: PIL/Pillow not available - install with: pip install Pillow")
         except Exception as e:
-            # If logo fails to load, show error and continue
+            # Show detailed error for debugging
             logger.error(f"Failed to load logo: {e}")
             print(f"⚠️ LOGO ERROR: {e}")
+            print(f"   Error type: {type(e).__name__}")
             import traceback
             traceback.print_exc()
         
-        # "ZTNA" title below the logo
+        # Always show ZTNA title (even if logo fails)
         ztna_title = ttk.Label(logo_section, text="ZTNA", font=(UI_FONT, 24, "bold"), foreground=BLUE_DARK)
-        ztna_title.pack(anchor="center", pady=(0, 10))
+        ztna_title.pack(anchor="center", pady=(0 if logo_loaded else 20, 10))
         
         # Console cards section
         cards = ttk.Frame(page); cards.pack(fill="x", expand=True)
