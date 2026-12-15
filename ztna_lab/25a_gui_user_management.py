@@ -163,12 +163,12 @@ def _add_user_dialog_impl(manager_portal):
     consent_frame.pack(fill="x", pady=(0, 10))
     
     consent_check = ttk.Checkbutton(consent_frame, 
-                                    text="✓ User has consented to biometric data collection", 
+                                    text="[REQUIRED] User has consented to biometric data collection", 
                                     variable=v_biometric_consent)
     consent_check.pack(anchor="w", pady=2)
     
     consent_info = ttk.Label(consent_frame, 
-                            text="⚠️ Required: User must consent before biometric enrollment.\n"
+                            text="[WARNING] Required: User must consent before biometric enrollment.\n"
                                  "Biometric data will be stored securely in Windows TPM and used only for authentication.",
                             style="Muted.TLabel", 
                             font=(UI_FONT, 8),

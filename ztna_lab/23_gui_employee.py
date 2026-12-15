@@ -311,7 +311,7 @@ class EmployeePortal(PortalWindow):
         self.v_email_status.set(message)
         if success:
             self._mfa_steps_completed.add("email")
-            messagebox.showinfo("Email Verified", "✓ Email verification successful!", parent=self)
+            messagebox.showinfo("Email Verified", "[OK] Email verification successful!", parent=self)
             self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
         else:
             messagebox.showerror("Verification Failed", message, parent=self)
@@ -323,7 +323,7 @@ class EmployeePortal(PortalWindow):
         self.v_sms_status.set(message)
         if success:
             self._mfa_steps_completed.add("sms")
-            messagebox.showinfo("SMS Verified", "✓ SMS verification successful!", parent=self)
+            messagebox.showinfo("SMS Verified", "[OK] SMS verification successful!", parent=self)
             self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
         else:
             messagebox.showerror("Verification Failed", message, parent=self)
@@ -353,8 +353,8 @@ class EmployeePortal(PortalWindow):
                 token = f"{token_int % 1000000:06d}"
                 if code == token:
                     self._mfa_steps_completed.add("totp")
-                    self.v_totp_status.set("✓ TOTP verified successfully!")
-                    messagebox.showinfo("TOTP Verified", "✓ Authenticator code verified!", parent=self)
+                    self.v_totp_status.set("[OK] TOTP verified successfully!")
+                    messagebox.showinfo("TOTP Verified", "[OK] Authenticator code verified!", parent=self)
                     self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
                     return
             
@@ -385,7 +385,7 @@ class EmployeePortal(PortalWindow):
             import pyotp
             secret = user_record.get('totp', '')
             if not secret:
-                self.v_totp_status.set("⚠️ No TOTP secret configured for this user")
+                self.v_totp_status.set("[WARNING] No TOTP secret configured for this user")
                 return
             
             totp = pyotp.TOTP(secret)
@@ -411,13 +411,13 @@ class EmployeePortal(PortalWindow):
                     logger.error(f"Failed to send OTP SMS: {e}")
             
             if sent_via:
-                self.v_totp_status.set(f"✓ Verification code resent via {' and '.join(sent_via)}")
+                self.v_totp_status.set(f"[OK] Verification code resent via {' and '.join(sent_via)}")
             else:
-                self.v_totp_status.set("⚠️ Could not send code - email/SMS not configured")
+                self.v_totp_status.set("[WARNING] Could not send code - email/SMS not configured")
         
         except Exception as exc:
             logger.error(f"Error resending production OTP: {exc}")
-            self.v_totp_status.set("⚠️ Failed to resend code")
+            self.v_totp_status.set("[WARNING] Failed to resend code")
             messagebox.showerror("Resend Failed", f"Could not resend verification code: {exc}", parent=self)
     
     def _auto_send_production_otp(self):
