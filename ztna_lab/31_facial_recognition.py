@@ -233,23 +233,69 @@ def enroll_face_interactive(username, consent_given=False):
         $panel.BorderStyle = 'FixedSingle'
         $form.Controls.Add($panel)
         
-        $instructions = New-Object System.Windows.Forms.Label
-        $instructions.Text = "Look at the CAMERA WINDOW:\n\n" +
-                             "1️⃣ Position face in center\n" +
-                             "   • 1-2 feet from camera\n" +
-                             "   • Good lighting\n\n" +
-                             "2️⃣ Look straight (5 seconds)\n\n" +
-                             "3️⃣ Turn head LEFT slowly\n\n" +
-                             "4️⃣ Turn head RIGHT slowly\n\n" +
-                             "5️⃣ Tilt UP then DOWN\n\n" +
-                             "6️⃣ Blink naturally\n\n" +
-                             "⏱️ Total: ~15 seconds"
-        $instructions.AutoSize = $false
-        $instructions.Size = New-Object System.Drawing.Size(380, 220)
-        $instructions.Location = New-Object System.Drawing.Point(10, 10)
-        $instructions.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
-        $instructions.TextAlign = 'TopLeft'
-        $panel.Controls.Add($instructions)
+        # Dynamic instruction labels (will update with checkmarks)
+        $step1 = New-Object System.Windows.Forms.Label
+        $step1.Text = "[  ] Position face in center"
+        $step1.AutoSize = $false
+        $step1.Size = New-Object System.Drawing.Size(360, 25)
+        $step1.Location = New-Object System.Drawing.Point(10, 10)
+        $step1.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step1.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step1)
+        
+        $step2 = New-Object System.Windows.Forms.Label
+        $step2.Text = "[  ] Look straight ahead (5 sec)"
+        $step2.AutoSize = $false
+        $step2.Size = New-Object System.Drawing.Size(360, 25)
+        $step2.Location = New-Object System.Drawing.Point(10, 40)
+        $step2.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step2.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step2)
+        
+        $step3 = New-Object System.Windows.Forms.Label
+        $step3.Text = "[  ] Turn head LEFT slowly"
+        $step3.AutoSize = $false
+        $step3.Size = New-Object System.Drawing.Size(360, 25)
+        $step3.Location = New-Object System.Drawing.Point(10, 70)
+        $step3.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step3.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step3)
+        
+        $step4 = New-Object System.Windows.Forms.Label
+        $step4.Text = "[  ] Turn head RIGHT slowly"
+        $step4.AutoSize = $false
+        $step4.Size = New-Object System.Drawing.Size(360, 25)
+        $step4.Location = New-Object System.Drawing.Point(10, 100)
+        $step4.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step4.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step4)
+        
+        $step5 = New-Object System.Windows.Forms.Label
+        $step5.Text = "[  ] Tilt UP then DOWN"
+        $step5.AutoSize = $false
+        $step5.Size = New-Object System.Drawing.Size(360, 25)
+        $step5.Location = New-Object System.Drawing.Point(10, 130)
+        $step5.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step5.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step5)
+        
+        $step6 = New-Object System.Windows.Forms.Label
+        $step6.Text = "[  ] Blink naturally"
+        $step6.AutoSize = $false
+        $step6.Size = New-Object System.Drawing.Size(360, 25)
+        $step6.Location = New-Object System.Drawing.Point(10, 160)
+        $step6.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
+        $step6.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($step6)
+        
+        $timeLabel = New-Object System.Windows.Forms.Label
+        $timeLabel.Text = "Total time: ~15 seconds"
+        $timeLabel.AutoSize = $false
+        $timeLabel.Size = New-Object System.Drawing.Size(360, 25)
+        $timeLabel.Location = New-Object System.Drawing.Point(10, 200)
+        $timeLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Italic)
+        $timeLabel.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $panel.Controls.Add($timeLabel)
         
         # Progress bar
         $progressBar = New-Object System.Windows.Forms.ProgressBar
@@ -279,18 +325,18 @@ def enroll_face_interactive(username, consent_given=False):
         $closeButton.Add_Click({ $form.Close() })
         $form.Controls.Add($closeButton)
         
-        # Enrollment stages
+        # Enrollment stages with step updates
         $stages = @(
-            @{text="📷 Detecting face in camera..."; progress=10},
-            @{text="📸 Capturing front view..."; progress=20},
-            @{text="↔️ Capturing left angle..."; progress=35},
-            @{text="↔️ Capturing right angle..."; progress=50},
-            @{text="↕️ Capturing up/down angles..."; progress=65},
-            @{text="👁️ Detecting liveness (blink)..."; progress=75},
-            @{text="📏 Analyzing 3D depth map..."; progress=85},
-            @{text="🔐 Creating biometric template..."; progress=92},
-            @{text="💾 Encrypting and saving to TPM..."; progress=98},
-            @{text="✅ Enrollment complete!"; progress=100}
+            @{text="[OK] Detecting face in camera..."; progress=10; step=1; stepText="[OK] Position face in center"; stepColor="0,150,0"},
+            @{text="[OK] Capturing front view..."; progress=20; step=2; stepText="[OK] Look straight ahead (5 sec)"; stepColor="0,150,0"},
+            @{text="[OK] Capturing left angle..."; progress=35; step=3; stepText="[OK] Turn head LEFT slowly"; stepColor="0,150,0"},
+            @{text="[OK] Capturing right angle..."; progress=50; step=4; stepText="[OK] Turn head RIGHT slowly"; stepColor="0,150,0"},
+            @{text="[OK] Capturing up/down angles..."; progress=65; step=5; stepText="[OK] Tilt UP then DOWN"; stepColor="0,150,0"},
+            @{text="[OK] Detecting liveness (blink)..."; progress=75; step=6; stepText="[OK] Blink naturally"; stepColor="0,150,0"},
+            @{text="[OK] Analyzing 3D depth map..."; progress=85; step=0; stepText=""; stepColor=""},
+            @{text="[OK] Creating biometric template..."; progress=92; step=0; stepText=""; stepColor=""},
+            @{text="[OK] Encrypting and saving to TPM..."; progress=98; step=0; stepText=""; stepColor=""},
+            @{text="[SUCCESS] Enrollment complete!"; progress=100; step=0; stepText=""; stepColor=""}
         )
         $currentStage = 0
         
@@ -302,10 +348,31 @@ def enroll_face_interactive(username, consent_given=False):
                 $statusLabel.Text = $stage.text
                 $progressBar.Value = $stage.progress
                 
+                # Update step checkmarks dynamically
+                if ($stage.step -eq 1) {
+                    $step1.Text = $stage.stepText
+                    $step1.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                } elseif ($stage.step -eq 2) {
+                    $step2.Text = $stage.stepText
+                    $step2.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                } elseif ($stage.step -eq 3) {
+                    $step3.Text = $stage.stepText
+                    $step3.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                } elseif ($stage.step -eq 4) {
+                    $step4.Text = $stage.stepText
+                    $step4.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                } elseif ($stage.step -eq 5) {
+                    $step5.Text = $stage.stepText
+                    $step5.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                } elseif ($stage.step -eq 6) {
+                    $step6.Text = $stage.stepText
+                    $step6.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                }
+                
                 # On completion
                 if ($currentStage -eq ($stages.Length - 1)) {
                     $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $cameraStatus.Text = "✓ Face captured successfully!"
+                    $cameraStatus.Text = "[SUCCESS] Face captured successfully!"
                     $closeButton.Enabled = $true
                     $closeButton.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
                     $closeButton.ForeColor = [System.Drawing.Color]::White

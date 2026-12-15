@@ -431,7 +431,7 @@ def send_alert_sms(severity, kind, user, device, details):
         # In demo mode, print to console
         if DEMO:
             print(f"\n{'='*70}")
-            print(f"📱 SECURITY ALERT - SMS NOTIFICATION")
+            print(f"[WARNING] SECURITY ALERT - SMS NOTIFICATION (SIMULATED)")
             print(f"{'='*70}")
             print(f"To: {', '.join(to_numbers)}")
             print(f"Message: ZTNA {severity} Alert: {kind.replace('_', ' ')} - User: {user or 'N/A'}, Device: {device or 'N/A'}")
@@ -452,6 +452,7 @@ def send_alert_sms(severity, kind, user, device, details):
         message_body = f"ZTNA {severity}{emoji}: {kind.replace('_', ' ')} | User:{user or 'N/A'} | {short_details}"
         
         success_count = 0
+        error_msg = None
         for to_number in to_numbers:
             try:
                 message = client.messages.create(
@@ -462,13 +463,38 @@ def send_alert_sms(severity, kind, user, device, details):
                 logger.info(f"Alert SMS sent to {to_number}: {message.sid}")
                 success_count += 1
             except Exception as e:
-                logger.error(f"Failed to send SMS to {to_number}: {e}")
+                error_str = str(e)
+                error_msg = error_str
+                # Check for Twilio trial account template error (572006)
+                if "572006" in error_str or "pre-approved" in error_str.lower():
+                    logger.warning(f"[TWILIO TRIAL LIMITATION] SMS blocked to {to_number}")
+                    logger.warning(f"  Error 572006: Trial accounts require pre-approved message templates")
+                    logger.warning(f"  To enable SMS alerts:")
+                    logger.warning(f"    1. Upgrade to Twilio paid account ($20+ minimum)")
+                    logger.warning(f"    2. OR create pre-approved template at: https://console.twilio.com/us1/develop/sms/templates")
+                    logger.warning(f"    3. OR disable SMS alerts: ZTNA_ALERT_SMS_ENABLED=0 in .env.production")
+                    print(f"\n{'='*70}")
+                    print(f"[WARNING] SMS ALERT BLOCKED - TWILIO TRIAL ACCOUNT LIMITATION")
+                    print(f"{'='*70}")
+                    print(f"To: {to_number}")
+                    print(f"Message: {message_body}")
+                    print(f"\nTwilio trial accounts require pre-approved message templates.")
+                    print(f"To fix this:")
+                    print(f"  1. Upgrade to paid account: https://www.twilio.com/console/billing")
+                    print(f"  2. Create template: https://console.twilio.com/us1/develop/sms/templates")
+                    print(f"  3. Disable SMS: Set ZTNA_ALERT_SMS_ENABLED=0 in .env.production")
+                    print(f"{'='*70}\n")
+                else:
+                    logger.error(f"Failed to send SMS to {to_number}: {e}")
         
         if success_count > 0:
             ALERT_STATS["sent"] += success_count
             return True
         else:
             ALERT_STATS["failed"] += 1
+            # Store more informative error message
+            if error_msg and "572006" in str(error_msg):
+                ALERT_STATS["last_error"] = "Twilio trial account - requires pre-approved message templates (Error 572006)"
             return False
             
     except ImportError:
