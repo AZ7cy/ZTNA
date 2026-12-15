@@ -51,6 +51,53 @@ def send_alert_email(severity, kind, user, device, details):
         from email.mime.image import MIMEImage
         from datetime import datetime
         
+        # Parse details to extract structured information
+        ip_address = "Unknown"
+        location = "Unknown"
+        auth_attempts = "N/A"
+        password_attempted = "N/A"
+        session_info = ""
+        
+        # Extract IP address from details
+        if details:
+            import re
+            ip_match = re.search(r'IP Address:\s*([0-9\.]+)', details)
+            if ip_match:
+                ip_address = ip_match.group(1)
+                
+                # Try to get geolocation for IP
+                try:
+                    if ip_address not in ['127.0.0.1', 'localhost', '::1']:
+                        # Use ipapi.co for free IP geolocation
+                        import urllib.request
+                        import json
+                        response = urllib.request.urlopen(f'https://ipapi.co/{ip_address}/json/', timeout=2)
+                        geo_data = json.loads(response.read().decode())
+                        city = geo_data.get('city', '')
+                        region = geo_data.get('region', '')
+                        country = geo_data.get('country_name', '')
+                        location = f"{city}, {region}, {country}" if city else f"{region}, {country}" if region else country
+                except Exception as e:
+                    logger.debug(f"Could not get geolocation for {ip_address}: {e}")
+                    location = "Unable to determine (lookup failed)"
+            
+            # Check if this is a failed login
+            if "FAILED" in details or "failed" in details.lower():
+                password_attempted = "Failed - Incorrect credentials"
+                # Try to extract failure count
+                fail_match = re.search(r'Recent failures:\s*(\d+)', details)
+                if fail_match:
+                    auth_attempts = fail_match.group(1) + " failed attempts in last 60 seconds"
+            elif "SUCCESS" in details or "successful" in details.lower():
+                password_attempted = "Successful authentication"
+                auth_attempts = "1 successful attempt"
+            
+            # Extract session expiry if present
+            if "expires" in details.lower():
+                session_match = re.search(r'Session expires in:\s*([^\n]+)', details)
+                if session_match:
+                    session_info = f"\nSession Duration: {session_match.group(1)}"
+        
         # Determine severity styling
         emoji_map = {"LOW": "ℹ️", "MEDIUM": "⚠️", "HIGH": "🔴", "CRITICAL": "🚨"}
         color_map = {"LOW": "#2ecc71", "MEDIUM": "#f39c12", "HIGH": "#e74c3c", "CRITICAL": "#8e44ad"}
@@ -63,14 +110,6 @@ def send_alert_email(severity, kind, user, device, details):
         # Get additional context if available
         timestamp = datetime.now().strftime('%A, %B %d, %Y at %I:%M:%S %p')
         event_id = f"ZTNA-{int(time.time())}"
-        
-        # Try to get IP address and location if available
-        ip_address = "Unknown"
-        location = "Unknown"
-        auth_attempts = "N/A"
-        
-        # Extract password attempt info if this is a login-related alert
-        password_attempted = "Not captured" if "password" not in details.lower() else "Failed authentication"
         
         # Plain text version with detailed report
         text = f"""
@@ -91,7 +130,7 @@ USER INFORMATION
 Username:         {user or 'Not Identified'}
 Device ID:        {device or 'Unknown Device'}
 IP Address:       {ip_address}
-Location:         {location}
+Location:         {location}{session_info}
 
 AUTHENTICATION DETAILS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
