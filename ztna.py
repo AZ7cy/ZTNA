@@ -84,6 +84,7 @@ _SOURCE_PARTS = (
     "29_alert_notifications.py",
     "30_enhanced_alerts.py",
     "30_notification_server.py",
+    "31_facial_recognition.py",
 )
 
 

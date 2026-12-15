@@ -91,7 +91,77 @@ class EmployeePortal(PortalWindow):
         # Check which MFA methods are required
         mfa_methods = user_data.get("mfa_methods", ["totp"])
         
-        # Start MFA verification flow
+        # Production mode: Show OTP delivery method choice before MFA
+        if not DEMO and "totp" in mfa_methods:
+            self._show_otp_delivery_choice(mfa_methods)
+        else:
+            # Demo mode or no TOTP: Go directly to MFA verification
+            self._show_mfa_verification(mfa_methods)
+
+    def _show_otp_delivery_choice(self, mfa_methods):
+        """Step 2 (Production only): Choose how to receive OTP - Email or SMS"""
+        self._clear(); self.title("ZTNA Access Workspace — OTP Delivery Method")
+        self.unbind("<Return>")
+        
+        name, title, _dept = _person(self._mfa_user)
+        self._band("OTP Delivery Method", f"{name} ({self._mfa_user})")
+        
+        wrap = ttk.Frame(self, padding=(30, 22)); wrap.pack(fill="both", expand=True)
+        
+        # Header
+        ttk.Label(wrap, text="How would you like to receive your verification code?", 
+                  font=(UI_FONT, 12, "bold")).pack(anchor="w", pady=(0, 20))
+        
+        user_data = USERS[self._mfa_user]
+        email = user_data.get("email", "")
+        phone = user_data.get("phone", "")
+        
+        # Delivery method choice
+        self.v_otp_delivery = tk.StringVar(value="email")
+        
+        choice_frame = ttk.Frame(wrap)
+        choice_frame.pack(fill="x", pady=(10, 20))
+        
+        # Email option
+        email_frame = ttk.Frame(choice_frame)
+        email_frame.pack(fill="x", pady=8)
+        ttk.Radiobutton(email_frame, text="📧 Email", variable=self.v_otp_delivery, 
+                       value="email", style="TRadiobutton").pack(side="left")
+        if email:
+            ttk.Label(email_frame, text=f"({email})", style="Muted.TLabel").pack(side="left", padx=(10, 0))
+        else:
+            ttk.Label(email_frame, text="(Email not configured)", style="Muted.TLabel", 
+                     foreground="red").pack(side="left", padx=(10, 0))
+            if not phone:  # Disable if no email and no phone
+                self.v_otp_delivery.set("email")
+        
+        # SMS option
+        sms_frame = ttk.Frame(choice_frame)
+        sms_frame.pack(fill="x", pady=8)
+        ttk.Radiobutton(sms_frame, text="📱 SMS", variable=self.v_otp_delivery, 
+                       value="sms", style="TRadiobutton").pack(side="left")
+        if phone:
+            ttk.Label(sms_frame, text=f"({phone})", style="Muted.TLabel").pack(side="left", padx=(10, 0))
+        else:
+            ttk.Label(sms_frame, text="(Phone not configured)", style="Muted.TLabel", 
+                     foreground="red").pack(side="left", padx=(10, 0))
+            if not email:  # Disable if no phone and no email
+                self.v_otp_delivery.set("sms")
+        
+        # Note
+        ttk.Label(wrap, text="The verification code will be sent to your selected method and can also be entered from your authenticator app.", 
+                  style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 20))
+        
+        # Action buttons
+        ttk.Separator(wrap).pack(fill="x", pady=(10, 14))
+        actions = ttk.Frame(wrap); actions.pack(fill="x")
+        ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
+        ttk.Button(actions, text="Continue  →", style="Primary.TButton", 
+                  command=lambda: self._proceed_with_otp_delivery(mfa_methods)).pack(side="right")
+    
+    def _proceed_with_otp_delivery(self, mfa_methods):
+        """Store delivery preference and proceed to MFA verification"""
+        self._otp_delivery_method = self.v_otp_delivery.get()
         self._show_mfa_verification(mfa_methods)
 
     def _show_mfa_verification(self, mfa_methods):
@@ -402,7 +472,7 @@ class EmployeePortal(PortalWindow):
         self.v_mfa_progress.set(f"Progress: {completed}/{total} verification steps completed")
 
     def _complete_mfa(self):
-        """Complete MFA and proceed to sign-in request"""
+        """Complete MFA and proceed to facial recognition (production) or sign-in (demo)"""
         required_methods = USERS[self._mfa_user].get("mfa_methods", ["totp"])
         
         # Check all required methods are verified
@@ -413,6 +483,15 @@ class EmployeePortal(PortalWindow):
                                    parent=self)
                 return
         
+        # Production mode: Proceed to facial recognition
+        if not DEMO:
+            self._show_facial_recognition()
+        else:
+            # Demo mode: Skip facial recognition, go straight to sign-in
+            self._finalize_signin()
+    
+    def _finalize_signin(self):
+        """Final step: Submit sign-in request after all verifications"""
         # All MFA steps completed - generate TOTP for the actual signin
         # We need to get a valid TOTP code for the engine.request_signin call
         user_data = USERS[self._mfa_user]
@@ -441,6 +520,156 @@ class EmployeePortal(PortalWindow):
         self.request_id = res
         self.app.refresh_hub()
         self._show_waiting()
+    
+    def _show_facial_recognition(self):
+        """Step 3 (Production only): Facial recognition with liveness detection"""
+        self._clear(); self.title("ZTNA Access Workspace — Facial Recognition")
+        self.unbind("<Return>")
+        
+        name, title, _dept = _person(self._mfa_user)
+        self._band("Facial Recognition", f"{name} ({self._mfa_user})")
+        
+        wrap = ttk.Frame(self, padding=(30, 22)); wrap.pack(fill="both", expand=True)
+        
+        # Check if user has enrolled face
+        try:
+            has_face = has_enrolled_face(self._mfa_user)
+        except Exception as e:
+            logger.error(f"Error checking face enrollment: {e}")
+            has_face = False
+        
+        if not has_face:
+            # First time: Enrollment
+            ttk.Label(wrap, text="First Time Setup: Face Enrollment", 
+                      font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
+            
+            ttk.Label(wrap, text="Please complete the following steps to register your face:", 
+                      style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 15))
+            
+            steps = [
+                "1. Position your face in the camera view",
+                "2. Follow the on-screen liveness checks (blink, head movement)",
+                "3. Your face will be enrolled for future logins"
+            ]
+            for step in steps:
+                ttk.Label(wrap, text=step, font=(UI_FONT, 10)).pack(anchor="w", pady=3)
+            
+            ttk.Separator(wrap).pack(fill="x", pady=20)
+            
+            self.v_face_status = tk.StringVar(value="Click 'Start Enrollment' to begin")
+            ttk.Label(wrap, textvariable=self.v_face_status, style="Muted.TLabel", 
+                     wraplength=600).pack(anchor="w", pady=(0, 20))
+            
+            # Action buttons
+            actions = ttk.Frame(wrap); actions.pack(fill="x")
+            ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
+            ttk.Button(actions, text="Start Enrollment", style="Primary.TButton", 
+                      command=self._start_face_enrollment).pack(side="right")
+        else:
+            # Subsequent logins: Verification
+            ttk.Label(wrap, text="Face Verification Required", 
+                      font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
+            
+            ttk.Label(wrap, text="Please complete the liveness checks to verify your identity:", 
+                      style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 15))
+            
+            checks = [
+                "✓ Blink detection - You'll be asked to blink",
+                "✓ Head movement - Turn your head as directed",
+                "✓ Challenge-response - Follow random prompts"
+            ]
+            for check in checks:
+                ttk.Label(wrap, text=check, font=(UI_FONT, 10)).pack(anchor="w", pady=3)
+            
+            ttk.Separator(wrap).pack(fill="x", pady=20)
+            
+            self.v_face_status = tk.StringVar(value="Click 'Start Verification' to begin")
+            ttk.Label(wrap, textvariable=self.v_face_status, style="Muted.TLabel", 
+                     wraplength=600).pack(anchor="w", pady=(0, 20))
+            
+            # Action buttons
+            actions = ttk.Frame(wrap); actions.pack(fill="x")
+            ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
+            ttk.Button(actions, text="Start Verification", style="Primary.TButton", 
+                      command=self._start_face_verification).pack(side="right")
+    
+    def _start_face_enrollment(self):
+        """Start facial recognition enrollment process"""
+        self.v_face_status.set("Opening camera for enrollment...")
+        self.update()
+        
+        try:
+            # Run enrollment in a separate thread to avoid blocking GUI
+            def enroll_thread():
+                try:
+                    success, message = enroll_face_interactive(self._mfa_user)
+                    # Update GUI from main thread
+                    self.after(0, lambda: self._handle_enrollment_result(success, message))
+                except Exception as e:
+                    self.after(0, lambda: self._handle_enrollment_result(False, str(e)))
+            
+            import threading
+            thread = threading.Thread(target=enroll_thread, daemon=True)
+            thread.start()
+            
+        except Exception as e:
+            logger.error(f"Error starting face enrollment: {e}")
+            messagebox.showerror("Enrollment Error", f"Could not start enrollment: {e}", parent=self)
+            self.v_face_status.set("Enrollment failed - click to retry")
+    
+    def _handle_enrollment_result(self, success, message):
+        """Handle enrollment result from background thread"""
+        if success:
+            self.v_face_status.set("✓ Face enrolled successfully!")
+            messagebox.showinfo("Enrollment Complete", 
+                              "Your face has been enrolled successfully. You can now sign in.", 
+                              parent=self)
+            # Proceed to sign-in
+            self._finalize_signin()
+        else:
+            self.v_face_status.set(f"⚠️ Enrollment failed: {message}")
+            messagebox.showerror("Enrollment Failed", 
+                               f"Face enrollment failed: {message}\n\nPlease try again.", 
+                               parent=self)
+    
+    def _start_face_verification(self):
+        """Start facial recognition verification with liveness checks"""
+        self.v_face_status.set("Opening camera for verification...")
+        self.update()
+        
+        try:
+            # Run verification in a separate thread to avoid blocking GUI
+            def verify_thread():
+                try:
+                    success, message = verify_face_with_liveness(self._mfa_user)
+                    # Update GUI from main thread
+                    self.after(0, lambda: self._handle_verification_result(success, message))
+                except Exception as e:
+                    self.after(0, lambda: self._handle_verification_result(False, str(e)))
+            
+            import threading
+            thread = threading.Thread(target=verify_thread, daemon=True)
+            thread.start()
+            
+        except Exception as e:
+            logger.error(f"Error starting face verification: {e}")
+            messagebox.showerror("Verification Error", f"Could not start verification: {e}", parent=self)
+            self.v_face_status.set("Verification failed - click to retry")
+    
+    def _handle_verification_result(self, success, message):
+        """Handle verification result from background thread"""
+        if success:
+            self.v_face_status.set("✓ Face verified successfully!")
+            messagebox.showinfo("Verification Complete", 
+                              "Your identity has been verified successfully.", 
+                              parent=self)
+            # Proceed to sign-in
+            self._finalize_signin()
+        else:
+            self.v_face_status.set(f"⚠️ Verification failed: {message}")
+            messagebox.showerror("Verification Failed", 
+                               f"Face verification failed: {message}\n\nPlease try again or contact your administrator.", 
+                               parent=self)
 
     def _demo_otp(self):
         user = self.v_user.get().strip()
