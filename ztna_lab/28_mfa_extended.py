@@ -296,3 +296,116 @@ def is_biometric_enabled(user, device):
 def cleanup_mfa_state():
     """Clean up expired MFA state periodically"""
     cleanup_expired_email_codes()
+
+
+# =====================================================================================================
+#  Production OTP Delivery (via Email/SMS for TOTP codes)
+# =====================================================================================================
+
+def send_production_otp_email(username, email, code):
+    """Send TOTP code via email in production mode"""
+    smtp_host = os.environ.get('ZTNA_SMTP_HOST')
+    smtp_port = int(os.environ.get('ZTNA_SMTP_PORT', '587'))
+    smtp_user = os.environ.get('ZTNA_SMTP_USER')
+    smtp_pass = os.environ.get('ZTNA_SMTP_PASS')
+    email_from = os.environ.get('ZTNA_EMAIL_FROM', 'noreply@ztna.local')
+    
+    if not all([smtp_host, smtp_user, smtp_pass]):
+        logger.warning(f"SMTP not configured for production OTP delivery")
+        return False
+    
+    try:
+        import smtplib
+        from email.mime.text import MIMEText
+        from email.mime.multipart import MIMEMultipart
+        
+        msg = MIMEMultipart('alternative')
+        msg['Subject'] = 'ZTNA Login - Verification Code'
+        msg['From'] = email_from
+        msg['To'] = email
+        
+        # Plain text version
+        text = f"""
+ZTNA Login Verification
+=======================
+
+Your verification code is: {code}
+
+This code is valid for 30 seconds.
+
+If you did not request this code, please ignore this email.
+
+Do not share this code with anyone.
+"""
+        
+        # HTML version
+        html = f"""
+<html>
+<body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+        <div style="background-color: white; display: inline-block; padding: 15px 25px; border-radius: 10px; margin-bottom: 20px;">
+            <span style="font-size: 32px; font-weight: bold; color: #667eea;">ZTNA</span>
+        </div>
+        <h1 style="color: white; margin: 0;">Login Verification</h1>
+    </div>
+    <div style="background: #f5f5f5; padding: 30px; border-radius: 0 0 10px 10px;">
+        <p style="font-size: 16px; color: #333;">Your verification code is:</p>
+        <div style="background: white; padding: 20px; text-align: center; border-radius: 8px; margin: 20px 0;">
+            <span style="font-size: 32px; font-weight: bold; color: #667eea; letter-spacing: 5px;">{code}</span>
+        </div>
+        <p style="font-size: 14px; color: #666;">This code is valid for 30 seconds.</p>
+        <p style="font-size: 14px; color: #666;">If you did not request this code, please ignore this email.</p>
+        <p style="font-size: 12px; color: #999; margin-top: 30px;">⚠️ Do not share this code with anyone.</p>
+    </div>
+</body>
+</html>
+"""
+        
+        msg.attach(MIMEText(text, 'plain'))
+        msg.attach(MIMEText(html, 'html'))
+        
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        
+        logger.info(f"Production OTP sent via email to {email} for user {username}")
+        return True
+        
+    except Exception as e:
+        logger.error(f"Failed to send production OTP email: {e}")
+        return False
+
+
+def send_production_otp_sms(username, phone, code):
+    """Send TOTP code via SMS in production mode"""
+    account_sid = os.environ.get('TWILIO_ACCOUNT_SID')
+    auth_token = os.environ.get('TWILIO_AUTH_TOKEN')
+    from_number = os.environ.get('TWILIO_FROM_NUMBER')
+    
+    if not all([account_sid, auth_token, from_number]):
+        logger.warning(f"Twilio not configured for production OTP delivery")
+        return False
+    
+    try:
+        from twilio.rest import Client
+        
+        client = Client(account_sid, auth_token)
+        
+        message_body = f"ZTNA Login Code: {code}\n\nValid for 30 seconds. Do not share this code."
+        
+        message = client.messages.create(
+            body=message_body,
+            from_=from_number,
+            to=phone
+        )
+        
+        logger.info(f"Production OTP sent via SMS to {phone} for user {username}: {message.sid}")
+        return True
+        
+    except ImportError:
+        logger.error("Twilio library not installed. Run: pip install twilio")
+        return False
+    except Exception as e:
+        logger.error(f"Failed to send production OTP SMS: {e}")
+        return False

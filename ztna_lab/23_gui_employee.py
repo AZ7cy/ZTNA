@@ -115,6 +115,9 @@ class EmployeePortal(PortalWindow):
         # TOTP MFA
         if "totp" in mfa_methods:
             self._add_totp_mfa_panel(wrap)
+            # In production mode, automatically send TOTP code via email/SMS
+            if not DEMO:
+                self.after(100, self._auto_send_production_otp)
         
         # SMS MFA
         if "sms" in mfa_methods:
@@ -161,21 +164,39 @@ class EmployeePortal(PortalWindow):
         panel = Panel(parent, "🔐 Authenticator App (TOTP)", padding=16)
         panel.pack(fill="x", pady=(0, 14))
         
-        ttk.Label(panel.body, text="Enter the 6-digit code from your authenticator app", 
-                  style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
+        # In production mode, offer to send TOTP code via email/SMS
+        if not DEMO:
+            ttk.Label(panel.body, text="A verification code has been sent to your registered email and phone.", 
+                      style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
+            ttk.Label(panel.body, text="Alternatively, enter the code from your authenticator app.", 
+                      style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 10))
+        else:
+            ttk.Label(panel.body, text="Enter the 6-digit code from your authenticator app", 
+                      style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
         
         input_frame = ttk.Frame(panel.body)
         input_frame.pack(fill="x", pady=(0, 8))
         
-        ttk.Label(input_frame, text="Authenticator Code:", style="Strong.TLabel").pack(side="left", padx=(0, 10))
+        ttk.Label(input_frame, text="Verification Code:", style="Strong.TLabel").pack(side="left", padx=(0, 10))
         self.v_totp_code = tk.StringVar()
         ttk.Entry(input_frame, textvariable=self.v_totp_code, width=12).pack(side="left", padx=(0, 10))
-        b = ttk.Button(input_frame, text="Generate Demo Code", command=self._demo_totp_mfa)
-        b.pack(side="left", padx=(0, 6))
-        if not DEMO_OTP: b.state(["disabled"])
+        
+        # Show "Generate Demo Code" button ONLY in demo mode with DEMO_OTP enabled
+        if DEMO and DEMO_OTP:
+            b = ttk.Button(input_frame, text="Generate Demo Code", command=self._demo_totp_mfa)
+            b.pack(side="left", padx=(0, 6))
+        
+        # Production mode: Show "Resend Code" button to send OTP via email/SMS
+        if not DEMO:
+            ttk.Button(input_frame, text="Resend Code", command=self._resend_production_otp).pack(side="left", padx=(0, 6))
+        
         ttk.Button(input_frame, text="Verify", style="Primary.TButton", command=self._verify_totp_code).pack(side="left")
         
-        self.v_totp_status = tk.StringVar(value="Open your authenticator app and enter the current code")
+        # Status message
+        if not DEMO:
+            self.v_totp_status = tk.StringVar(value="Check your email and phone for the verification code")
+        else:
+            self.v_totp_status = tk.StringVar(value="Open your authenticator app and enter the current code")
         ttk.Label(panel.body, textvariable=self.v_totp_status, style="Muted.TLabel", wraplength=700).pack(anchor="w")
 
     def _add_sms_mfa_panel(self, parent):
@@ -279,6 +300,100 @@ class EmployeePortal(PortalWindow):
             self.v_totp_code.set(self.engine.demo_otp(self._mfa_user))
         except Exception as exc:
             messagebox.showerror("Demo code", str(exc), parent=self)
+    
+    def _resend_production_otp(self):
+        """Resend TOTP code via email/SMS in production mode"""
+        if DEMO:
+            return  # This should not be called in demo mode
+        
+        try:
+            user_record = USERS.get(self._mfa_user, {})
+            email = user_record.get('email')
+            phone = user_record.get('phone')
+            
+            # Generate TOTP code
+            import pyotp
+            secret = user_record.get('totp', '')
+            if not secret:
+                self.v_totp_status.set("⚠️ No TOTP secret configured for this user")
+                return
+            
+            totp = pyotp.TOTP(secret)
+            code = totp.now()
+            
+            # Send via email and SMS
+            sent_via = []
+            
+            # Send via email
+            if email and os.environ.get('ZTNA_SMTP_HOST'):
+                try:
+                    send_production_otp_email(self._mfa_user, email, code)
+                    sent_via.append("email")
+                except Exception as e:
+                    logger.error(f"Failed to send OTP email: {e}")
+            
+            # Send via SMS
+            if phone and os.environ.get('TWILIO_ACCOUNT_SID'):
+                try:
+                    send_production_otp_sms(self._mfa_user, phone, code)
+                    sent_via.append("SMS")
+                except Exception as e:
+                    logger.error(f"Failed to send OTP SMS: {e}")
+            
+            if sent_via:
+                self.v_totp_status.set(f"✓ Verification code resent via {' and '.join(sent_via)}")
+            else:
+                self.v_totp_status.set("⚠️ Could not send code - email/SMS not configured")
+        
+        except Exception as exc:
+            logger.error(f"Error resending production OTP: {exc}")
+            self.v_totp_status.set("⚠️ Failed to resend code")
+            messagebox.showerror("Resend Failed", f"Could not resend verification code: {exc}", parent=self)
+    
+    def _auto_send_production_otp(self):
+        """Automatically send TOTP code via email/SMS when MFA screen loads in production"""
+        if DEMO:
+            return
+        
+        try:
+            user_record = USERS.get(self._mfa_user, {})
+            email = user_record.get('email')
+            phone = user_record.get('phone')
+            
+            # Generate TOTP code
+            import pyotp
+            secret = user_record.get('totp', '')
+            if not secret:
+                logger.warning(f"No TOTP secret for user {self._mfa_user}")
+                return
+            
+            totp = pyotp.TOTP(secret)
+            code = totp.now()
+            
+            # Send via email and SMS
+            sent_via = []
+            
+            # Send via email
+            if email and os.environ.get('ZTNA_SMTP_HOST'):
+                try:
+                    send_production_otp_email(self._mfa_user, email, code)
+                    sent_via.append("email")
+                except Exception as e:
+                    logger.error(f"Failed to auto-send OTP email: {e}")
+            
+            # Send via SMS
+            if phone and os.environ.get('TWILIO_ACCOUNT_SID'):
+                try:
+                    send_production_otp_sms(self._mfa_user, phone, code)
+                    sent_via.append("SMS")
+                except Exception as e:
+                    logger.error(f"Failed to auto-send OTP SMS: {e}")
+            
+            if sent_via:
+                logger.info(f"Auto-sent production OTP to {self._mfa_user} via {', '.join(sent_via)}")
+        
+        except Exception as exc:
+            logger.error(f"Error auto-sending production OTP: {exc}")
 
     def _update_mfa_progress(self, required_methods):
         """Update progress indicator"""
@@ -567,8 +682,6 @@ class EmployeePortal(PortalWindow):
         try: self.engine.logout()
         finally:
             self.app.refresh_hub(); self._show_login()
-
-    def close(self):
     
     def _handle_remote_notification(self, event_data):
         """
