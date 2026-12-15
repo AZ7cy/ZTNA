@@ -208,23 +208,21 @@ class App(_PortalUI, tk.Tk):
                 logo_label.pack(anchor="center", pady=(10, 10))
                 
                 logo_loaded = True
-                logger.info("✓ Logo displayed successfully")
-                print("✓ ZTNA Logo loaded and displayed")
+                logger.info("Logo displayed successfully")
+                print("[OK] ZTNA Logo loaded and displayed")
             else:
                 logger.warning(f"Logo file not found in any of these paths: {possible_paths}")
-                print(f"⚠️ Logo file ztna_gui_logo.png not found")
+                print("[WARNING] Logo file ztna_gui_logo.png not found")
                 print(f"   Searched: {base_dir}/assets/ztna_gui_logo.png")
                 
         except ImportError as e:
             logger.error(f"PIL/Pillow not installed: {e}")
-            print(f"⚠️ LOGO ERROR: PIL/Pillow not available - install with: pip install Pillow")
+            print("[ERROR] PIL/Pillow not available - install with: pip install Pillow")
         except Exception as e:
             # Show detailed error for debugging
             logger.error(f"Failed to load logo: {e}")
-            print(f"⚠️ LOGO ERROR: {e}")
+            print(f"[ERROR] LOGO: {e}")
             print(f"   Error type: {type(e).__name__}")
-            import traceback
-            traceback.print_exc()
         
         # Always show ZTNA title (even if logo fails)
         ztna_title = ttk.Label(logo_section, text="ZTNA", font=(UI_FONT, 24, "bold"), foreground=BLUE_DARK)
