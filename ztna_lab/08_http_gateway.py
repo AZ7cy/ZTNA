@@ -105,7 +105,7 @@ class H(BaseHTTPRequestHandler):
             if audit_allowed(self.real_ip(), "manager-login-deny", limit=20, window=60):
                 audit(user=user or None, device=None, resource="manager-login", decision="DENY", reasons=["manager authentication failed"])
                 
-                # Send alert for failed manager login
+                # Send alert for failed manager login with EMAIL/SMS notifications
                 try:
                     current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
                     ip_address = self.real_ip()
@@ -116,7 +116,7 @@ class H(BaseHTTPRequestHandler):
                               f"IP Address: {ip_address}\n"
                               f"Recent failures: {fail_count} in last 60 seconds\n"
                               f"Action: Monitor for suspicious activity")
-                    db_alert_once("HIGH", "MANAGER_LOGIN_FAILED", user or "unknown", None, details, window=60.0)
+                    alert_manager_immediately("HIGH", "MANAGER_LOGIN_FAILED", user or "unknown", None, details)
                 except Exception as e:
                     logger.error(f"Failed to send manager login failure alert: {e}")
             
@@ -130,16 +130,17 @@ class H(BaseHTTPRequestHandler):
             MANAGER_LOGIN_FAILS.clear()
         audit(user=expected_user, device=None, resource="manager-login", decision="ALLOW", reasons=["ZTNA manager console login"])
         
-        # Send alert notification for manager login
+        # Send alert notification for manager login with EMAIL/SMS notifications
         try:
             current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
             ip_address = self.real_ip()
-            details = (f"Manager console login successful.\n"
+            details = (f"✅ Manager console login successful.\n"
                       f"Username: {expected_user}\n"
                       f"Time: {current_time}\n"
                       f"IP Address: {ip_address}\n"
-                      f"Session expires in: 8 hours")
-            db_alert_once("MEDIUM", "MANAGER_LOGIN", expected_user, None, details, window=300.0)
+                      f"Session expires in: 8 hours\n"
+                      f"Action: Verify this was authorized access")
+            alert_manager_immediately("MEDIUM", "MANAGER_LOGIN", expected_user, None, details)
         except Exception as e:
             logger.error(f"Failed to send manager login alert: {e}")
         

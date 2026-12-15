@@ -156,11 +156,45 @@ def _add_user_dialog_impl(manager_portal):
     # Facial Recognition Enrollment Option (NEW)
     ttk.Separator(content).pack(fill="x", pady=(10, 10))
     ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    
+    # Biometric consent checkbox (required before enrollment)
+    v_biometric_consent = tk.BooleanVar(value=False)
+    consent_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
+    consent_frame.pack(fill="x", pady=(0, 10))
+    
+    consent_check = ttk.Checkbutton(consent_frame, 
+                                    text="✓ User has consented to biometric data collection", 
+                                    variable=v_biometric_consent)
+    consent_check.pack(anchor="w", pady=2)
+    
+    consent_info = ttk.Label(consent_frame, 
+                            text="⚠️ Required: User must consent before biometric enrollment.\n"
+                                 "Biometric data will be stored securely in Windows TPM and used only for authentication.",
+                            style="Muted.TLabel", 
+                            font=(UI_FONT, 8),
+                            foreground="#d9534f")
+    consent_info.pack(anchor="w", pady=(5, 0))
+    
+    # Face enrollment checkbox (only enabled when consent is given)
     v_enroll_face = tk.BooleanVar(value=False)
-    ttk.Checkbutton(content, text="Enroll face now (Windows Hello will open for face capture)", 
-                   variable=v_enroll_face).pack(anchor="w", pady=2)
+    enroll_check = ttk.Checkbutton(content, 
+                                   text="Enroll face now (Windows Hello will open for face capture)", 
+                                   variable=v_enroll_face,
+                                   state="disabled")
+    enroll_check.pack(anchor="w", pady=(10, 2))
+    
     ttk.Label(content, text="If unchecked, user will enroll face on first login", 
               style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
+    
+    # Enable/disable face enrollment based on consent
+    def on_consent_change():
+        if v_biometric_consent.get():
+            enroll_check.configure(state="normal")
+        else:
+            enroll_check.configure(state="disabled")
+            v_enroll_face.set(False)
+    
+    v_biometric_consent.trace_add("write", lambda *args: on_consent_change())
     
     # Update scroll region after all content added
     content.update_idletasks()
@@ -267,15 +301,25 @@ def _add_user_dialog_impl(manager_portal):
             
             # Optional: Face enrollment NOW if requested
             if v_enroll_face.get() and not DEMO:
+                # Verify consent was given
+                if not v_biometric_consent.get():
+                    messagebox.showerror("Consent Required", 
+                                       "Biometric consent is required before face enrollment.",
+                                       parent=dialog)
+                    return
+                
                 # Close dialog first to show face enrollment
                 dialog.withdraw()
                 
                 try:
-                    success, message = enroll_face_interactive(username)
+                    # Pass consent_given=True to enrollment function
+                    success, message = enroll_face_interactive(username, consent_given=True)
                     if success:
                         # Update user record with enrollment
                         USERS[username]["face_enrolled"] = True
                         USERS[username]["face_enrolled_at"] = time.time()
+                        USERS[username]["biometric_consent_given"] = True
+                        USERS[username]["biometric_consent_at"] = time.time()
                         _save_users_file()
                         messagebox.showinfo("Face Enrolled", 
                                           f"Face enrolled successfully for {username}!\n\n{message}", 

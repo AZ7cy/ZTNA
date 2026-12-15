@@ -555,8 +555,36 @@ class EmployeePortal(PortalWindow):
             ttk.Label(wrap, text="First Time Setup: Face Enrollment", 
                       font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
             
-            ttk.Label(wrap, text="Please complete the following steps to register your face:", 
-                      style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 15))
+            # Biometric consent requirement
+            consent_frame = ttk.Frame(wrap, relief="solid", borderwidth=2, padding=15)
+            consent_frame.pack(fill="x", pady=(0, 20))
+            
+            ttk.Label(consent_frame, text="⚠️ BIOMETRIC DATA CONSENT REQUIRED", 
+                     font=(UI_FONT, 11, "bold"), foreground="#d9534f").pack(anchor="w", pady=(0, 10))
+            
+            consent_text = (
+                "Before enrolling your face, please read and consent to the following:\n\n"
+                "• Your facial biometric data will be collected and stored securely\n"
+                "• Data is encrypted and stored in Windows TPM (Trusted Platform Module)\n"
+                "• Biometric data is used ONLY for identity verification\n"
+                "• Data will NOT be shared with third parties\n"
+                "• You can revoke consent by contacting your administrator\n"
+                "• Enrollment is voluntary but required for production access"
+            )
+            ttk.Label(consent_frame, text=consent_text, 
+                     font=(UI_FONT, 9), wraplength=580, justify="left").pack(anchor="w", pady=(0, 15))
+            
+            self.v_biometric_consent = tk.BooleanVar(value=False)
+            consent_check = ttk.Checkbutton(consent_frame, 
+                                           text="✓ I consent to biometric data collection and storage",
+                                           variable=self.v_biometric_consent,
+                                           style="Primary.TCheckbutton")
+            consent_check.pack(anchor="w")
+            
+            ttk.Separator(wrap).pack(fill="x", pady=15)
+            
+            ttk.Label(wrap, text="Enrollment Steps:", 
+                      font=(UI_FONT, 10, "bold")).pack(anchor="w", pady=(0, 10))
             
             steps = [
                 "1. Position your face in the camera view",
@@ -566,17 +594,29 @@ class EmployeePortal(PortalWindow):
             for step in steps:
                 ttk.Label(wrap, text=step, font=(UI_FONT, 10)).pack(anchor="w", pady=3)
             
-            ttk.Separator(wrap).pack(fill="x", pady=20)
+            ttk.Separator(wrap).pack(fill="x", pady=15)
             
-            self.v_face_status = tk.StringVar(value="Click 'Start Enrollment' to begin")
+            self.v_face_status = tk.StringVar(value="Please check the consent box to enable enrollment")
             ttk.Label(wrap, textvariable=self.v_face_status, style="Muted.TLabel", 
                      wraplength=600).pack(anchor="w", pady=(0, 20))
             
             # Action buttons
             actions = ttk.Frame(wrap); actions.pack(fill="x")
             ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
-            ttk.Button(actions, text="Start Enrollment", style="Primary.TButton", 
-                      command=self._start_face_enrollment).pack(side="right")
+            self.enroll_btn = ttk.Button(actions, text="Start Enrollment", style="Primary.TButton", 
+                      command=self._start_face_enrollment, state="disabled")
+            self.enroll_btn.pack(side="right")
+            
+            # Enable button only when consent is given
+            def on_consent_change():
+                if self.v_biometric_consent.get():
+                    self.enroll_btn.configure(state="normal")
+                    self.v_face_status.set("Click 'Start Enrollment' to begin")
+                else:
+                    self.enroll_btn.configure(state="disabled")
+                    self.v_face_status.set("Please check the consent box to enable enrollment")
+            
+            self.v_biometric_consent.trace_add("write", lambda *args: on_consent_change())
         else:
             # Subsequent logins: Verification
             ttk.Label(wrap, text="Face Verification Required", 
@@ -607,6 +647,13 @@ class EmployeePortal(PortalWindow):
     
     def _start_face_enrollment(self):
         """Start facial recognition enrollment process"""
+        # Check consent
+        if not hasattr(self, 'v_biometric_consent') or not self.v_biometric_consent.get():
+            messagebox.showerror("Consent Required", 
+                               "You must consent to biometric data collection before enrollment.",
+                               parent=self)
+            return
+        
         self.v_face_status.set("Opening camera for enrollment...")
         self.update()
         
@@ -614,7 +661,8 @@ class EmployeePortal(PortalWindow):
             # Run enrollment in a separate thread to avoid blocking GUI
             def enroll_thread():
                 try:
-                    success, message = enroll_face_interactive(self._mfa_user)
+                    # Pass consent_given=True since user checked the checkbox
+                    success, message = enroll_face_interactive(self._mfa_user, consent_given=True)
                     # Update GUI from main thread
                     self.after(0, lambda: self._handle_enrollment_result(success, message))
                 except Exception as e:
