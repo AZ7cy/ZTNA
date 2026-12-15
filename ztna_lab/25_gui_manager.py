@@ -51,7 +51,7 @@ class ManagerPortal(PortalWindow):
                 logger.error(f"Failed to track manager login attempt: {e}")
             # Alert on failed manager login attempt
             try:
-                current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+                current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
                 details = (f"[FAILED] Manager Console login attempt via GUI.\n"
                           f"Username attempted: {u or 'empty'}\n"
                           f"Time: {current_time}\n"
@@ -74,7 +74,7 @@ class ManagerPortal(PortalWindow):
             logger.error(f"Failed to track manager login: {e}")
         # Alert on successful manager login
         try:
-            current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+            current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
             details = (f"[SUCCESS] Manager Console login successful via GUI.\n"
                       f"Username: {u}\n"
                       f"Time: {current_time}\n"
