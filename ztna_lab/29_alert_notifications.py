@@ -57,29 +57,59 @@ def send_alert_email(severity, kind, user, device, details):
         auth_attempts = "N/A"
         password_attempted = "N/A"
         session_info = ""
+        username_attempted = user or "N/A"
         
         # Extract IP address from details
         if details:
             import re
-            ip_match = re.search(r'IP Address:\s*([0-9\.]+)', details)
+            # Try multiple patterns for IP address
+            ip_match = re.search(r'IP Address:\s*([0-9\.]+)', details, re.IGNORECASE)
+            if not ip_match:
+                ip_match = re.search(r'IP:\s*([0-9\.]+)', details, re.IGNORECASE)
+            if not ip_match:
+                ip_match = re.search(r'from\s+([0-9\.]+)', details, re.IGNORECASE)
+            
             if ip_match:
                 ip_address = ip_match.group(1)
+                logger.info(f"Extracted IP address from alert: {ip_address}")
                 
-                # Try to get geolocation for IP
-                try:
-                    if ip_address not in ['127.0.0.1', 'localhost', '::1']:
-                        # Use ipapi.co for free IP geolocation
+                # Handle localhost specially
+                if ip_address in ['127.0.0.1', '0.0.0.0', 'localhost', '::1']:
+                    location = "Localhost / Local Machine"
+                    logger.info(f"IP is localhost, skipping geolocation")
+                else:
+                    # Try to get geolocation for public IP
+                    try:
                         import urllib.request
                         import json
-                        response = urllib.request.urlopen(f'https://ipapi.co/{ip_address}/json/', timeout=2)
+                        logger.info(f"Looking up geolocation for {ip_address}...")
+                        response = urllib.request.urlopen(f'https://ipapi.co/{ip_address}/json/', timeout=3)
                         geo_data = json.loads(response.read().decode())
+                        
                         city = geo_data.get('city', '')
                         region = geo_data.get('region', '')
                         country = geo_data.get('country_name', '')
-                        location = f"{city}, {region}, {country}" if city else f"{region}, {country}" if region else country
-                except Exception as e:
-                    logger.debug(f"Could not get geolocation for {ip_address}: {e}")
-                    location = "Unable to determine (lookup failed)"
+                        
+                        if city and region and country:
+                            location = f"{city}, {region}, {country}"
+                        elif region and country:
+                            location = f"{region}, {country}"
+                        elif country:
+                            location = country
+                        else:
+                            location = "Location unavailable"
+                        
+                        logger.info(f"Geolocation result: {location}")
+                    except Exception as e:
+                        logger.warning(f"Could not get geolocation for {ip_address}: {e}")
+                        location = "Location lookup failed"
+            else:
+                logger.warning(f"Could not extract IP address from details: {details[:100]}")
+            
+            # Extract username if in details
+            user_match = re.search(r'Username attempted:\s*([^\n]+)', details)
+            if user_match:
+                username_attempted = user_match.group(1).strip()
             
             # Check if this is a failed login
             if "FAILED" in details or "failed" in details.lower():
@@ -87,7 +117,10 @@ def send_alert_email(severity, kind, user, device, details):
                 # Try to extract failure count
                 fail_match = re.search(r'Recent failures:\s*(\d+)', details)
                 if fail_match:
-                    auth_attempts = fail_match.group(1) + " failed attempts in last 60 seconds"
+                    fail_count = fail_match.group(1)
+                    auth_attempts = f"{fail_count} failed attempts in last 60 seconds"
+                else:
+                    auth_attempts = "Multiple failed attempts"
             elif "SUCCESS" in details or "successful" in details.lower():
                 password_attempted = "Successful authentication"
                 auth_attempts = "1 successful attempt"
@@ -127,7 +160,7 @@ Timestamp:        {timestamp}
 
 USER INFORMATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Username:         {user or 'Not Identified'}
+Username:         {username_attempted}
 Device ID:        {device or 'Unknown Device'}
 IP Address:       {ip_address}
 Location:         {location}{session_info}
@@ -239,7 +272,7 @@ Unauthorized access, use, or distribution is prohibited.
                                         <table width="100%" cellpadding="8" cellspacing="0">
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; width: 150px; vertical-align: top;"><strong>Username:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px; font-weight: 600;">{user or 'Not Identified'}</td>
+                                                <td style="color: #2c3e50; font-size: 14px; font-weight: 600;">{username_attempted}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Device ID:</strong></td>
