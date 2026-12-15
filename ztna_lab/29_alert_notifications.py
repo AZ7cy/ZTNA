@@ -45,11 +45,11 @@ def send_alert_email(severity, kind, user, device, details):
     
     try:
         import smtplib
+        import os
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
         from email.mime.image import MIMEImage
         from datetime import datetime
-        import os.path
         
         # Determine severity styling
         emoji_map = {"LOW": "ℹ️", "MEDIUM": "⚠️", "HIGH": "🔴", "CRITICAL": "🚨"}
