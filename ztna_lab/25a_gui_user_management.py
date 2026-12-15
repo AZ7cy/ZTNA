@@ -88,6 +88,46 @@ def _add_user_dialog_impl(manager_portal):
     ttk.Checkbutton(mfa_frame, text="Email Verification (sends 6-digit code to email)", variable=v_email_mfa).pack(anchor="w", pady=2)
     ttk.Checkbutton(mfa_frame, text="SMS Verification (sends code to phone - requires Twilio)", variable=v_sms).pack(anchor="w", pady=2)
     
+    # Work Shift Selection
+    ttk.Label(content, text="Work Shift *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    ttk.Label(content, text="Manager will be alerted if employee logs in outside their shift hours", 
+              style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 4))
+    v_shift = tk.StringVar(value="normal")
+    shift_frame = ttk.Frame(content)
+    shift_frame.pack(fill="x", pady=(0, 12))
+    
+    shift_options = [
+        ("Normal (9 AM - 5 PM)", "normal"),
+        ("Day Shift (6 AM - 2 PM)", "day"),
+        ("Night Shift (10 PM - 6 AM)", "night")
+    ]
+    
+    for text, value in shift_options:
+        ttk.Radiobutton(shift_frame, text=text, variable=v_shift, value=value).pack(anchor="w", pady=2)
+    
+    # Device Registration
+    ttk.Label(content, text="Register Device *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    ttk.Label(content, text="At least one device must be registered for the employee to log in", 
+              style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 4))
+    
+    device_frame = ttk.Frame(content)
+    device_frame.pack(fill="x", pady=(0, 12))
+    
+    ttk.Label(device_frame, text="Device Name:", style="Section.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=2)
+    v_device_name = tk.StringVar()
+    ttk.Entry(device_frame, textvariable=v_device_name, width=30).grid(row=0, column=1, sticky="w", pady=2)
+    
+    ttk.Label(device_frame, text="Device Type:", style="Section.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=2)
+    v_device_type = tk.StringVar(value="laptop")
+    device_type_combo = ttk.Combobox(device_frame, textvariable=v_device_type, 
+                                      values=["laptop", "desktop", "tablet", "phone"], 
+                                      state="readonly", width=27)
+    device_type_combo.grid(row=1, column=1, sticky="w", pady=2)
+    
+    ttk.Label(device_frame, text="Corporate Managed:", style="Section.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=2)
+    v_corporate = tk.BooleanVar(value=True)
+    ttk.Checkbutton(device_frame, text="Company-issued device", variable=v_corporate).grid(row=2, column=1, sticky="w", pady=2)
+    
     # Update canvas scroll region
     content.update_idletasks()
     canvas.configure(scrollregion=canvas.bbox("all"))
@@ -104,9 +144,15 @@ def _add_user_dialog_impl(manager_portal):
         email = v_email.get().strip()
         password = v_password.get()
         role = v_role.get()
+        shift = v_shift.get()
+        device_name = v_device_name.get().strip()
         
         if not username or not first_name or not last_name or not email or not password or not role:
             messagebox.showerror("Error", "All fields marked with * are required", parent=dialog)
+            return
+        
+        if not device_name:
+            messagebox.showerror("Error", "Device name is required", parent=dialog)
             return
         
         if len(password) < 8:
@@ -119,6 +165,11 @@ def _add_user_dialog_impl(manager_portal):
         
         if role not in ROLES:
             messagebox.showerror("Error", f"Invalid role: {role}", parent=dialog)
+            return
+        
+        # Validate device name doesn't already exist
+        if device_name in DEVICES:
+            messagebox.showerror("Error", f"Device '{device_name}' already exists", parent=dialog)
             return
         
         # Collect MFA methods
@@ -146,7 +197,8 @@ def _add_user_dialog_impl(manager_portal):
             "email": email,
             "phone": v_phone.get().strip(),
             "mfa_methods": mfa_methods,
-            "face_enrolled": False  # Will be set to True after first enrollment
+            "face_enrolled": False,  # Will be set to True after first enrollment
+            "shift": shift  # Work shift for time-based alerts
         }
         
         # Encrypt TOTP if cryptography available
@@ -159,10 +211,20 @@ def _add_user_dialog_impl(manager_portal):
         else:
             user_data["totp"] = totp_secret
         
-        # Save to users file
+        # Create device record
+        device_data = {
+            "owner": username,
+            "type": v_device_type.get(),
+            "corporate_managed": v_corporate.get(),
+            "registered_at": time.time()
+        }
+        
+        # Save to users and devices files
         try:
             USERS[username] = user_data
+            DEVICES[device_name] = device_data
             _save_users_file()
+            save_persisted_devices()  # Save devices file
             
             # Show TOTP secret to manager
             info_dialog = tk.Toplevel(dialog)

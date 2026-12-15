@@ -84,10 +84,17 @@ class PooledHTTPServer6(PooledHTTPServer):
     address_family = socket.AF_INET6
 
 def add_user_cli(args):
-    if len(args)!=2: raise SystemExit("usage: adduser USER ROLE (password is prompted securely)")
-    username,role=args[0],args[1]
+    if len(args) < 2 or len(args) > 3: 
+        raise SystemExit("usage: adduser USER ROLE [SHIFT]\n"
+                        "  SHIFT: normal (9AM-5PM), day (6AM-2PM), night (10PM-6AM)\n"
+                        "  Default shift is 'normal' if not specified")
+    username, role = args[0], args[1]
+    shift = args[2] if len(args) == 3 else "normal"
+    
     if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}",username): raise SystemExit("invalid username")
     if role not in ROLES: raise SystemExit("role must be one of: "+", ".join(ROLES))
+    if shift not in ("normal", "day", "night"): raise SystemExit("shift must be: normal, day, or night")
+    
     import getpass
     password=getpass.getpass("Password: ")
     confirm=getpass.getpass("Confirm password: ")
@@ -104,6 +111,6 @@ def add_user_cli(args):
         if not isinstance(users,dict): raise SystemExit("users file is corrupt")
         if username in users: raise SystemExit("user already exists")
         pwrec=_pw_record(password); secret=base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-        users[username]={"pw":pwrec,"role":role,"totp":secret,"face_enrolled":False}
+        users[username]={"pw":pwrec,"role":role,"totp":secret,"face_enrolled":False,"shift":shift}
         _atomic_json_replace(path,_encode_user_records(users))
-    print(json.dumps({"user":username,"role":role,"totp_secret":secret,"users_file":path},indent=2))
+    print(json.dumps({"user":username,"role":role,"shift":shift,"totp_secret":secret,"users_file":path},indent=2))

@@ -52,6 +52,58 @@ class DesktopZTNA:
         except BaseException:
             refund_auth_attempt(user,ip); raise            # never leave an unexplained failure counted against the user
 
+    def _check_shift_violation(self, user):
+        """Check if user is logging in outside their assigned shift and send alert to manager"""
+        user_data = USERS.get(user)
+        if not user_data:
+            return
+        
+        shift = user_data.get("shift", "normal")
+        current_hour = datetime.datetime.now().hour
+        
+        # Define shift hours
+        shift_hours = {
+            "normal": (9, 17),   # 9 AM - 5 PM
+            "day": (6, 14),      # 6 AM - 2 PM
+            "night": (22, 6)     # 10 PM - 6 AM (crosses midnight)
+        }
+        
+        start_hour, end_hour = shift_hours.get(shift, (9, 17))
+        
+        # Check if current time is outside shift hours
+        violation = False
+        if shift == "night":
+            # Night shift crosses midnight
+            if not (current_hour >= start_hour or current_hour < end_hour):
+                violation = True
+        else:
+            # Normal and day shifts
+            if not (start_hour <= current_hour < end_hour):
+                violation = True
+        
+        if violation:
+            # Send alert to manager
+            shift_names = {"normal": "Normal (9 AM - 5 PM)", "day": "Day (6 AM - 2 PM)", "night": "Night (10 PM - 6 AM)"}
+            current_time = datetime.datetime.now().strftime("%I:%M %p")
+            
+            try:
+                name = f"{user_data.get('first_name', '')} {user_data.get('last_name', '')}".strip() or user
+                email = user_data.get('email', '')
+                
+                # Queue alert for manager
+                db_alert_once(
+                    "MEDIUM",
+                    "SHIFT_VIOLATION",
+                    user,
+                    "",  # no device context yet
+                    f"Employee {name} ({user}) is logging in at {current_time}, outside their assigned shift: {shift_names.get(shift, shift)}",
+                    window=300.0  # Don't spam - only once per 5 minutes
+                )
+                
+                logger.warning(f"Shift violation: {user} logging in at {current_time} (assigned shift: {shift})")
+            except Exception as e:
+                logger.error(f"Failed to send shift violation alert: {e}")
+
     def _authenticate_reserved(self, user, password, otp, device, ip):
         usr = USERS.get(user); dummy=next(iter(USERS.values())) if USERS else None
         pw_before = dict(usr["pw"]) if usr else None
@@ -81,6 +133,10 @@ class DesktopZTNA:
         """Verify credentials, then send the sign-in to the manager queue. Returns (True, request_id) or (False, message)."""
         ok, msg = self._authenticate(user, password, otp, device)
         if not ok: return False, msg
+        
+        # Check shift and send alert if logging in outside shift hours
+        self._check_shift_violation(user)
+        
         try:
             rid = create_signin_request(user, device, location if location in ("office","home") else "office")
         except (StateStoreError, AuditFull, AuditTamper):
