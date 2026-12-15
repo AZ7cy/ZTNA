@@ -46,7 +46,6 @@ def send_alert_email(severity, kind, user, device, details):
     
     try:
         import smtplib
-        import os
         from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
         from email.mime.image import MIMEImage
