@@ -145,7 +145,8 @@ def _add_user_dialog_impl(manager_portal):
             "last_name": last_name,
             "email": email,
             "phone": v_phone.get().strip(),
-            "mfa_methods": mfa_methods
+            "mfa_methods": mfa_methods,
+            "face_enrolled": False  # Will be set to True after first enrollment
         }
         
         # Encrypt TOTP if cryptography available

@@ -104,6 +104,6 @@ def add_user_cli(args):
         if not isinstance(users,dict): raise SystemExit("users file is corrupt")
         if username in users: raise SystemExit("user already exists")
         pwrec=_pw_record(password); secret=base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
-        users[username]={"pw":pwrec,"role":role,"totp":secret}
+        users[username]={"pw":pwrec,"role":role,"totp":secret,"face_enrolled":False}
         _atomic_json_replace(path,_encode_user_records(users))
     print(json.dumps({"user":username,"role":role,"totp_secret":secret,"users_file":path},indent=2))
