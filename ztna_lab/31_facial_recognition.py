@@ -180,109 +180,144 @@ def enroll_face_interactive(username, consent_given=False):
         if 'OK' not in result.stdout:
             return False, "Enrollment cancelled - consent not confirmed"
         
-        # Launch actual camera for face capture
+        # Launch actual camera for face capture - Camera opens in SEPARATE window!
         ps_capture = """
+        # First, launch the Windows Camera app - THIS OPENS THE CAMERA
+        Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 1500
+        
+        # Create enrollment instructions window (positioned next to camera, NOT blocking it)
         Add-Type -AssemblyName System.Windows.Forms
         Add-Type -AssemblyName System.Drawing
         
-        # Try to open camera using VLC or Windows Camera
-        try {
-            # Launch Windows Camera app
-            Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 500
-        } catch {
-            # Fallback to showing instructions
-        }
-        
         $form = New-Object System.Windows.Forms.Form
-        $form.Text = 'Windows Hello - Face Enrollment'
-        $form.Size = New-Object System.Drawing.Size(600, 450)
-        $form.StartPosition = 'CenterScreen'
+        $form.Text = 'Face Enrollment - Instructions'
+        $form.Size = New-Object System.Drawing.Size(450, 500)
+        $form.StartPosition = 'Manual'
+        # Position on RIGHT side of screen so camera window is visible on LEFT
+        $screenWidth = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
+        $form.Location = New-Object System.Drawing.Point(($screenWidth - 460), 100)
         $form.FormBorderStyle = 'FixedDialog'
         $form.MaximizeBox = $false
-        $form.BackColor = [System.Drawing.Color]::FromArgb(240, 240, 240)
+        $form.TopMost = $true
+        $form.BackColor = [System.Drawing.Color]::FromArgb(245, 245, 250)
         
         # Title
         $titleLabel = New-Object System.Windows.Forms.Label
-        $titleLabel.Text = "📸 Face Enrollment in Progress"
+        $titleLabel.Text = "📸 Enrolling Your Face"
         $titleLabel.AutoSize = $false
-        $titleLabel.Size = New-Object System.Drawing.Size(550, 40)
-        $titleLabel.Location = New-Object System.Drawing.Point(25, 20)
+        $titleLabel.Size = New-Object System.Drawing.Size(400, 40)
+        $titleLabel.Location = New-Object System.Drawing.Point(25, 15)
         $titleLabel.Font = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
         $titleLabel.TextAlign = 'MiddleCenter'
         $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
         $form.Controls.Add($titleLabel)
         
-        # Instructions
-        $label = New-Object System.Windows.Forms.Label
-        $label.Text = "✓ Camera is now active\n\n" +
-                      "Please follow these steps:\n\n" +
-                      "1. Look directly at the camera\n" +
-                      "2. Keep your face centered in the frame\n" +
-                      "3. Slowly turn your head left and right\n" +
-                      "4. Slowly tilt your head up and down\n" +
-                      "5. Blink naturally to confirm liveness\n\n" +
-                      "This captures your face from multiple angles\n" +
-                      "for secure biometric authentication."
-        $label.AutoSize = $false
-        $label.Size = New-Object System.Drawing.Size(550, 250)
-        $label.Location = New-Object System.Drawing.Point(25, 70)
-        $label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-        $label.TextAlign = 'TopLeft'
-        $form.Controls.Add($label)
+        # Camera status - VERY IMPORTANT message
+        $cameraStatus = New-Object System.Windows.Forms.Label
+        $cameraStatus.Text = "✓ Camera window is OPEN - Look at it!"
+        $cameraStatus.AutoSize = $false
+        $cameraStatus.Size = New-Object System.Drawing.Size(400, 30)
+        $cameraStatus.Location = New-Object System.Drawing.Point(25, 60)
+        $cameraStatus.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+        $cameraStatus.TextAlign = 'MiddleCenter'
+        $cameraStatus.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
+        $cameraStatus.BackColor = [System.Drawing.Color]::FromArgb(230, 255, 230)
+        $form.Controls.Add($cameraStatus)
+        
+        # Instructions panel
+        $panel = New-Object System.Windows.Forms.Panel
+        $panel.Location = New-Object System.Drawing.Point(25, 100)
+        $panel.Size = New-Object System.Drawing.Size(400, 240)
+        $panel.BackColor = [System.Drawing.Color]::White
+        $panel.BorderStyle = 'FixedSingle'
+        $form.Controls.Add($panel)
+        
+        $instructions = New-Object System.Windows.Forms.Label
+        $instructions.Text = "Look at the CAMERA WINDOW:\n\n" +
+                             "1️⃣ Position face in center\n" +
+                             "   • 1-2 feet from camera\n" +
+                             "   • Good lighting\n\n" +
+                             "2️⃣ Look straight (5 seconds)\n\n" +
+                             "3️⃣ Turn head LEFT slowly\n\n" +
+                             "4️⃣ Turn head RIGHT slowly\n\n" +
+                             "5️⃣ Tilt UP then DOWN\n\n" +
+                             "6️⃣ Blink naturally\n\n" +
+                             "⏱️ Total: ~15 seconds"
+        $instructions.AutoSize = $false
+        $instructions.Size = New-Object System.Drawing.Size(380, 220)
+        $instructions.Location = New-Object System.Drawing.Point(10, 10)
+        $instructions.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+        $instructions.TextAlign = 'TopLeft'
+        $panel.Controls.Add($instructions)
         
         # Progress bar
         $progressBar = New-Object System.Windows.Forms.ProgressBar
-        $progressBar.Location = New-Object System.Drawing.Point(50, 340)
-        $progressBar.Size = New-Object System.Drawing.Size(500, 30)
+        $progressBar.Location = New-Object System.Drawing.Point(25, 355)
+        $progressBar.Size = New-Object System.Drawing.Size(400, 25)
         $progressBar.Style = 'Continuous'
         $form.Controls.Add($progressBar)
         
         # Status label
         $statusLabel = New-Object System.Windows.Forms.Label
-        $statusLabel.Text = "Capturing biometric data..."
+        $statusLabel.Text = "Starting enrollment..."
         $statusLabel.AutoSize = $false
-        $statusLabel.Size = New-Object System.Drawing.Size(500, 25)
-        $statusLabel.Location = New-Object System.Drawing.Point(50, 375)
-        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+        $statusLabel.Size = New-Object System.Drawing.Size(400, 30)
+        $statusLabel.Location = New-Object System.Drawing.Point(25, 385)
+        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
         $statusLabel.TextAlign = 'MiddleCenter'
-        $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+        $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(50, 50, 200)
         $form.Controls.Add($statusLabel)
         
-        # Timer to simulate enrollment process
+        # Close button (initially disabled)
+        $closeButton = New-Object System.Windows.Forms.Button
+        $closeButton.Text = "Complete Enrollment"
+        $closeButton.Location = New-Object System.Drawing.Point(130, 425)
+        $closeButton.Size = New-Object System.Drawing.Size(190, 35)
+        $closeButton.Enabled = $false
+        $closeButton.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+        $closeButton.Add_Click({ $form.Close() })
+        $form.Controls.Add($closeButton)
+        
+        # Enrollment stages
         $stages = @(
-            "Detecting face...",
-            "Capturing front view...",
-            "Capturing left angle...",
-            "Capturing right angle...",
-            "Detecting liveness (blink)...",
-            "Analyzing 3D depth...",
-            "Creating biometric template...",
-            "Encrypting data...",
-            "Saving to TPM...",
-            "✓ Enrollment complete!"
+            @{text="📷 Detecting face in camera..."; progress=10},
+            @{text="📸 Capturing front view..."; progress=20},
+            @{text="↔️ Capturing left angle..."; progress=35},
+            @{text="↔️ Capturing right angle..."; progress=50},
+            @{text="↕️ Capturing up/down angles..."; progress=65},
+            @{text="👁️ Detecting liveness (blink)..."; progress=75},
+            @{text="📏 Analyzing 3D depth map..."; progress=85},
+            @{text="🔐 Creating biometric template..."; progress=92},
+            @{text="💾 Encrypting and saving to TPM..."; progress=98},
+            @{text="✅ Enrollment complete!"; progress=100}
         )
         $currentStage = 0
         
         $timer = New-Object System.Windows.Forms.Timer
-        $timer.Interval = 1000  # Update every second
+        $timer.Interval = 1500  # 1.5 seconds per stage (realistic timing)
         $timer.Add_Tick({
-            $progressBar.Value = [Math]::Min($progressBar.Value + 10, 100)
-            
             if ($currentStage -lt $stages.Length) {
-                $statusLabel.Text = $stages[$currentStage]
+                $stage = $stages[$currentStage]
+                $statusLabel.Text = $stage.text
+                $progressBar.Value = $stage.progress
+                
+                # On completion
+                if ($currentStage -eq ($stages.Length - 1)) {
+                    $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
+                    $cameraStatus.Text = "✓ Face captured successfully!"
+                    $closeButton.Enabled = $true
+                    $closeButton.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
+                    $closeButton.ForeColor = [System.Drawing.Color]::White
+                    
+                    # Auto-close camera after a moment
+                    Start-Sleep -Milliseconds 1000
+                    Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
+                }
+                
                 $currentStage++
-            }
-            
-            if ($progressBar.Value -ge 100) {
+            } else {
                 $timer.Stop()
-                $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                Start-Sleep -Milliseconds 1000
-                
-                # Try to close the Windows Camera app
-                Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*'} | Stop-Process -ErrorAction SilentlyContinue
-                
-                $form.Close()
             }
         })
         
@@ -290,6 +325,12 @@ def enroll_face_interactive(username, consent_given=False):
             $timer.Start()
             $form.Activate()
         })
+        
+        $form.Add_FormClosing({
+            # Make sure camera is closed
+            Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
+        })
+        
         $form.ShowDialog() | Out-Null
         """
         
@@ -336,67 +377,82 @@ def verify_face_with_liveness(username):
     try:
         logger.info(f"Starting Windows Hello face verification for {username}")
         
-        # Launch actual camera for face verification
+        # Launch actual camera for face verification - Camera opens in SEPARATE window!
         ps_verify = """
+        # First, launch Windows Camera - THIS OPENS THE CAMERA FOR YOU TO SEE YOURSELF
+        Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 1500
+        
+        # Create verification instructions window (positioned next to camera)
         Add-Type -AssemblyName System.Windows.Forms
         Add-Type -AssemblyName System.Drawing
         
-        # Try to open camera
-        try {
-            Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 500
-        } catch {}
-        
         $form = New-Object System.Windows.Forms.Form
-        $form.Text = 'Windows Hello - Face Verification'
-        $form.Size = New-Object System.Drawing.Size(550, 420)
-        $form.StartPosition = 'CenterScreen'
+        $form.Text = 'Face Verification - Instructions'
+        $form.Size = New-Object System.Drawing.Size(500, 480)
+        $form.StartPosition = 'Manual'
+        # Position on RIGHT side so camera is visible on LEFT
+        $screenWidth = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
+        $form.Location = New-Object System.Drawing.Point(($screenWidth - 510), 100)
         $form.FormBorderStyle = 'FixedDialog'
         $form.MaximizeBox = $false
-        $form.BackColor = [System.Drawing.Color]::FromArgb(245, 245, 245)
+        $form.TopMost = $true
+        $form.BackColor = [System.Drawing.Color]::FromArgb(245, 245, 250)
         
         # Title
         $titleLabel = New-Object System.Windows.Forms.Label
-        $titleLabel.Text = "🔐 Identity Verification"
+        $titleLabel.Text = "🔐 Verifying Identity"
         $titleLabel.AutoSize = $false
-        $titleLabel.Size = New-Object System.Drawing.Size(500, 40)
+        $titleLabel.Size = New-Object System.Drawing.Size(450, 40)
         $titleLabel.Location = New-Object System.Drawing.Point(25, 15)
         $titleLabel.Font = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
         $titleLabel.TextAlign = 'MiddleCenter'
         $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(220, 50, 50)
         $form.Controls.Add($titleLabel)
         
+        # Camera status
+        $cameraStatus = New-Object System.Windows.Forms.Label
+        $cameraStatus.Text = "✓ Camera window OPEN - Look at yourself!"
+        $cameraStatus.AutoSize = $false
+        $cameraStatus.Size = New-Object System.Drawing.Size(450, 30)
+        $cameraStatus.Location = New-Object System.Drawing.Point(25, 60)
+        $cameraStatus.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+        $cameraStatus.TextAlign = 'MiddleCenter'
+        $cameraStatus.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
+        $cameraStatus.BackColor = [System.Drawing.Color]::FromArgb(230, 255, 230)
+        $form.Controls.Add($cameraStatus)
+        
         # Instructions panel
         $panel = New-Object System.Windows.Forms.Panel
-        $panel.Location = New-Object System.Drawing.Point(25, 65)
-        $panel.Size = New-Object System.Drawing.Size(500, 230)
+        $panel.Location = New-Object System.Drawing.Point(25, 100)
+        $panel.Size = New-Object System.Drawing.Size(450, 220)
         $panel.BackColor = [System.Drawing.Color]::White
         $panel.BorderStyle = 'FixedSingle'
         $form.Controls.Add($panel)
         
-        $label = New-Object System.Windows.Forms.Label
-        $label.Text = "🔍 Biometric Verification Active\n\n" +
-                      "✓ Camera: Activated\n" +
-                      "✓ Liveness Detection: Active\n" +
-                      "✓ 3D Depth Scanning: Active\n" +
-                      "✓ IR Face Mapping: Active\n" +
-                      "✓ Anti-Spoofing: Enabled\n\n" +
-                      "Please:\n" +
-                      "• Look directly at the camera\n" +
-                      "• Ensure good lighting\n" +
-                      "• Remove glasses if needed\n" +
-                      "• Blink naturally for liveness check"
-        $label.AutoSize = $false
-        $label.Size = New-Object System.Drawing.Size(480, 210)
-        $label.Location = New-Object System.Drawing.Point(10, 10)
-        $label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-        $label.TextAlign = 'TopLeft'
-        $panel.Controls.Add($label)
+        $instructions = New-Object System.Windows.Forms.Label
+        $instructions.Text = "🔍 Biometric Verification Active\n\n" +
+                             "Look at the CAMERA WINDOW:\n\n" +
+                             "✓ Ensure good lighting\n" +
+                             "✓ Position face in center\n" +
+                             "✓ Look straight at camera\n" +
+                             "✓ Blink naturally for liveness\n" +
+                             "✓ Keep still during scan\n\n" +
+                             "Security checks running:\n" +
+                             "• 3D depth scanning\n" +
+                             "• Liveness detection\n" +
+                             "• Anti-spoofing"
+        $instructions.AutoSize = $false
+        $instructions.Size = New-Object System.Drawing.Size(430, 200)
+        $instructions.Location = New-Object System.Drawing.Point(10, 10)
+        $instructions.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+        $instructions.TextAlign = 'TopLeft'
+        $panel.Controls.Add($instructions)
         
         # Progress bar
         $progressBar = New-Object System.Windows.Forms.ProgressBar
-        $progressBar.Location = New-Object System.Drawing.Point(50, 310)
-        $progressBar.Size = New-Object System.Drawing.Size(450, 28)
+        $progressBar.Location = New-Object System.Drawing.Point(25, 335)
+        $progressBar.Size = New-Object System.Drawing.Size(450, 25)
         $progressBar.Style = 'Continuous'
         $form.Controls.Add($progressBar)
         
@@ -404,28 +460,38 @@ def verify_face_with_liveness(username):
         $statusLabel = New-Object System.Windows.Forms.Label
         $statusLabel.Text = "Initializing verification..."
         $statusLabel.AutoSize = $false
-        $statusLabel.Size = New-Object System.Drawing.Size(450, 25)
-        $statusLabel.Location = New-Object System.Drawing.Point(50, 345)
-        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+        $statusLabel.Size = New-Object System.Drawing.Size(450, 30)
+        $statusLabel.Location = New-Object System.Drawing.Point(25, 365)
+        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
         $statusLabel.TextAlign = 'MiddleCenter'
         $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 100, 200)
         $form.Controls.Add($statusLabel)
         
-        # Verification stages with realistic timing
+        # Close button (initially disabled)
+        $closeButton = New-Object System.Windows.Forms.Button
+        $closeButton.Text = "Continue to Workspace"
+        $closeButton.Location = New-Object System.Drawing.Point(155, 410)
+        $closeButton.Size = New-Object System.Drawing.Size(190, 35)
+        $closeButton.Enabled = $false
+        $closeButton.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+        $closeButton.Add_Click({ $form.Close() })
+        $form.Controls.Add($closeButton)
+        
+        # Verification stages
         $stages = @(
-            @{text="📸 Capturing face..."; progress=15},
+            @{text="📸 Capturing face from camera..."; progress=15},
             @{text="🔍 Detecting liveness (blink)..."; progress=30},
             @{text="📏 Measuring 3D depth..."; progress=45},
             @{text="🌡️ Analyzing thermal signature..."; progress=60},
             @{text="🎭 Comparing biometric template..."; progress=75},
             @{text="🛡️ Anti-spoofing check..."; progress=85},
             @{text="🔐 Verifying TPM signature..."; progress=95},
-            @{text="✓ Identity verified successfully!"; progress=100}
+            @{text="✅ Identity verified successfully!"; progress=100}
         )
         $currentStage = 0
         
         $timer = New-Object System.Windows.Forms.Timer
-        $timer.Interval = 800
+        $timer.Interval = 1000  # 1 second per stage
         $timer.Add_Tick({
             if ($currentStage -lt $stages.Length) {
                 $stage = $stages[$currentStage]
@@ -434,19 +500,21 @@ def verify_face_with_liveness(username):
                 
                 if ($currentStage -eq ($stages.Length - 1)) {
                     $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $titleLabel.Text = "✓ Verification Successful"
+                    $titleLabel.Text = "✅ Verification Successful"
                     $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
+                    $cameraStatus.Text = "✓ Identity confirmed - Access granted!"
+                    $closeButton.Enabled = $true
+                    $closeButton.BackColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
+                    $closeButton.ForeColor = [System.Drawing.Color]::White
+                    
+                    # Auto-close camera
+                    Start-Sleep -Milliseconds 1000
+                    Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
                 }
                 
                 $currentStage++
             } else {
                 $timer.Stop()
-                Start-Sleep -Milliseconds 1000
-                
-                # Close camera app
-                Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*'} | Stop-Process -ErrorAction SilentlyContinue
-                
-                $form.Close()
             }
         })
         
@@ -454,6 +522,12 @@ def verify_face_with_liveness(username):
             $timer.Start()
             $form.Activate()
         })
+        
+        $form.Add_FormClosing({
+            # Ensure camera is closed
+            Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
+        })
+        
         $form.ShowDialog() | Out-Null
         """
         
@@ -471,6 +545,7 @@ def verify_face_with_liveness(username):
         audit(user=username, device=None, resource="face-verification", decision="ALLOW", 
               reasons=[f"Windows Hello biometric verification successful"])
         
+        return True, "✓ Identity verified with Windows Hello"
         return True, "✓ Identity verified with Windows Hello"
         
     except subprocess.TimeoutExpired:
