@@ -54,18 +54,36 @@ def main(argv=None):
                 raise SystemExit(f"The desktop GUI cannot start: {CRYPTOGRAPHY_MISSING}")
         else:  # production
             logger.info("Configuring PRODUCTION mode environment")
+            
             # Load production environment from .env.production
-            # The .env.production file is in ztna_files/, not ztna_lab/
+            # Try multiple possible locations for the .env.production file
+            possible_paths = []
+            
+            # Strategy 1: If __file__ is available, go up from ztna_lab/ to ztna_files/
             if '__file__' in globals():
-                base_dir = Path(__file__).parent.parent  # Go up from ztna_lab/ to ztna_files/
-            else:
-                base_dir = Path.cwd()
+                possible_paths.append(Path(__file__).parent.parent / ".env.production")
             
-            prod_env_file = base_dir / ".env.production"
-            logger.info(f"Loading production config from: {prod_env_file}")
+            # Strategy 2: Current working directory
+            possible_paths.append(Path.cwd() / ".env.production")
             
-            if prod_env_file.exists():
-                logger.info(f"Found .env.production at: {prod_env_file}")
+            # Strategy 3: If running from parent directory, look in ztna_files/
+            possible_paths.append(Path.cwd() / "ztna_files" / ".env.production")
+            
+            # Strategy 4: Relative path
+            possible_paths.append(Path(".env.production"))
+            
+            # Find the first existing .env.production file
+            prod_env_file = None
+            for path in possible_paths:
+                logger.info(f"  Checking: {path}")
+                if path.exists():
+                    prod_env_file = path
+                    logger.info(f"  [OK] Found .env.production at: {prod_env_file}")
+                    break
+            
+            if prod_env_file and prod_env_file.exists():
+                logger.info(f"Loading production config from: {prod_env_file}")
+                env_vars_loaded = 0
                 with open(prod_env_file, "r", encoding="utf-8") as f:
                     for line in f:
                         line = line.strip()
@@ -74,12 +92,29 @@ def main(argv=None):
                             key = key.strip()
                             value = value.strip()
                             os.environ[key] = value
-                            logger.info(f"  Loaded: {key}={value if 'PASS' not in key and 'KEY' not in key else '***'}")
-                logger.info("Production config loaded successfully")
+                            env_vars_loaded += 1
+                            # Log important vars (hide passwords/keys)
+                            if 'PASS' not in key and 'KEY' not in key and 'TOKEN' not in key:
+                                logger.info(f"  Loaded: {key}={value}")
+                            else:
+                                logger.info(f"  Loaded: {key}=*** (hidden)")
+                
+                logger.info(f"[SUCCESS] Production config loaded: {env_vars_loaded} variables")
+                
+                # Verify critical email settings were loaded
+                if os.environ.get('ZTNA_ALERT_EMAIL_ENABLED') == '1':
+                    logger.info(f"[OK] Email alerts enabled")
+                    logger.info(f"[OK] SMTP Host: {os.environ.get('ZTNA_SMTP_HOST')}")
+                    logger.info(f"[OK] Email From: {os.environ.get('ZTNA_EMAIL_FROM')}")
+                else:
+                    logger.warning("[WARNING] Email alerts not enabled in config")
+                    
             else:
-                logger.warning(f"Production config NOT found at: {prod_env_file}")
-                logger.warning(f"  Current working directory: {os.getcwd()}")
-                logger.warning(f"  __file__ available: {'__file__' in globals()}")
+                logger.error("[ERROR] Production config NOT found in any location!")
+                logger.error(f"  Searched paths:")
+                for path in possible_paths:
+                    logger.error(f"    - {path}")
+                logger.error(f"  Current working directory: {os.getcwd()}")
                 
             os.environ["ZTNA_DEMO"] = "0"
             os.environ["ZTNA_DEMO_OTP"] = "1"  # Enable OTP helper for local production testing

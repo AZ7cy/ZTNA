@@ -574,7 +574,52 @@ def start_alert_notification_worker():
     global _alert_worker_thread
     
     if _alert_worker_thread is not None and _alert_worker_thread.is_alive():
+        logger.info("Alert notification worker already running")
         return
+    
+    # Verify configuration before starting
+    email_enabled = os.environ.get('ZTNA_ALERT_EMAIL_ENABLED')
+    smtp_host = os.environ.get('ZTNA_SMTP_HOST')
+    sms_enabled = os.environ.get('ZTNA_ALERT_SMS_ENABLED')
+    
+    logger.info("="*70)
+    logger.info("ALERT NOTIFICATION SYSTEM - CONFIGURATION CHECK")
+    logger.info("="*70)
+    logger.info(f"  Email Alerts Enabled: {email_enabled}")
+    
+    print("\n" + "="*70)
+    print("ALERT NOTIFICATION SYSTEM - CONFIGURATION CHECK")
+    print("="*70)
+    print(f"  Email Alerts Enabled: {email_enabled}")
+    
+    if email_enabled == '1':
+        logger.info(f"  SMTP Host: {smtp_host or 'NOT SET'}")
+        logger.info(f"  SMTP Port: {os.environ.get('ZTNA_SMTP_PORT', 'NOT SET')}")
+        logger.info(f"  SMTP User: {os.environ.get('ZTNA_SMTP_USER', 'NOT SET')}")
+        logger.info(f"  Email From: {os.environ.get('ZTNA_EMAIL_FROM', 'NOT SET')}")
+        logger.info(f"  Alert Emails: {os.environ.get('ZTNA_ALERT_EMAILS', 'NOT SET')}")
+        
+        print(f"  SMTP Host: {smtp_host or 'NOT SET'}")
+        print(f"  SMTP Port: {os.environ.get('ZTNA_SMTP_PORT', 'NOT SET')}")
+        print(f"  SMTP User: {os.environ.get('ZTNA_SMTP_USER', 'NOT SET')}")
+        print(f"  Email From: {os.environ.get('ZTNA_EMAIL_FROM', 'NOT SET')}")
+        print(f"  Alert Emails: {os.environ.get('ZTNA_ALERT_EMAILS', 'NOT SET')}")
+        
+        if not smtp_host:
+            logger.error("  [ERROR] SMTP_HOST not configured - emails will fail!")
+            print("  [ERROR] SMTP_HOST not configured - emails will fail!")
+    else:
+        logger.warning("  [WARNING] Email alerts are DISABLED")
+        print("  [WARNING] Email alerts are DISABLED")
+    
+    logger.info(f"  SMS Alerts Enabled: {sms_enabled}")
+    print(f"  SMS Alerts Enabled: {sms_enabled}")
+    
+    if sms_enabled == '1':
+        logger.info(f"  Twilio SID: {os.environ.get('TWILIO_ACCOUNT_SID', 'NOT SET')[:10]}..." if os.environ.get('TWILIO_ACCOUNT_SID') else "  Twilio SID: NOT SET")
+        logger.info(f"  Twilio From: {os.environ.get('TWILIO_FROM_NUMBER', 'NOT SET')}")
+    logger.info("="*70)
+    print("="*70 + "\n")
     
     _alert_worker_thread = threading.Thread(
         target=alert_notification_worker,
@@ -582,7 +627,7 @@ def start_alert_notification_worker():
         daemon=True
     )
     _alert_worker_thread.start()
-    logger.info("Alert notification worker thread started")
+    logger.info("[OK] Alert notification worker thread started")
 
 def stop_alert_notification_worker():
     """Stop the background alert notification worker"""
