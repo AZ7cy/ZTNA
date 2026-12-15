@@ -191,8 +191,11 @@ class App(_PortalUI, tk.Tk):
                 logo_label.image = logo_img  # Keep a reference to prevent garbage collection
                 logo_label.pack(anchor="center", pady=(10, 10))
         except Exception as e:
-            # If logo fails to load, continue without logo
-            pass
+            # If logo fails to load, show error and continue
+            logger.error(f"Failed to load logo: {e}")
+            print(f"⚠️ LOGO ERROR: {e}")
+            import traceback
+            traceback.print_exc()
         
         # "ZTNA" title below the logo
         ztna_title = ttk.Label(logo_section, text="ZTNA", font=(UI_FONT, 24, "bold"), foreground=BLUE_DARK)
