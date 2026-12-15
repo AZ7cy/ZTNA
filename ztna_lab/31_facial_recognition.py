@@ -27,6 +27,17 @@ import numpy as np
 import threading
 import random
 
+# Try to import facial recognition libraries (optional dependencies)
+try:
+    import cv2
+    import dlib
+    import face_recognition
+    FACIAL_RECOGNITION_AVAILABLE = True
+except ImportError as e:
+    FACIAL_RECOGNITION_AVAILABLE = False
+    logger.warning(f"Facial recognition libraries not available: {e}")
+    logger.warning("Install with: pip install opencv-python dlib face_recognition")
+
 # Face recognition storage
 FACE_ENCODINGS = {}  # username -> numpy array of face encoding
 FACE_ENROLLMENT_LOCK = threading.Lock()
@@ -47,6 +58,10 @@ CHALLENGE_ACTIONS = [
     "look up",
     "look down"
 ]
+
+def is_face_recognition_available():
+    """Check if facial recognition libraries are available"""
+    return FACIAL_RECOGNITION_AVAILABLE
 
 def is_face_recognition_available():
     """Check if face recognition libraries are available"""
@@ -524,8 +539,8 @@ def verify_face_with_liveness(username, blink_check=True, head_movement=True, ch
             "liveness_checks": {}
         }
 
-# Initialize on module load
-if not DEMO:
+# Initialize on module load (only in production mode and if libraries are available)
+if not DEMO and is_face_recognition_available():
     try:
         initialize_face_recognition()
     except Exception as e:

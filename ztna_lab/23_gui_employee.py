@@ -483,9 +483,21 @@ class EmployeePortal(PortalWindow):
                                    parent=self)
                 return
         
-        # Production mode: Proceed to facial recognition
+        # Production mode: Proceed to facial recognition (if available)
         if not DEMO:
-            self._show_facial_recognition()
+            # Check if facial recognition is available
+            if is_face_recognition_available():
+                self._show_facial_recognition()
+            else:
+                # Facial recognition not available - skip to sign-in with warning
+                logger.warning("Facial recognition libraries not installed - skipping face verification")
+                messagebox.showwarning("Facial Recognition Unavailable", 
+                                     "Facial recognition libraries are not installed.\n\n"
+                                     "To enable facial recognition, install:\n"
+                                     "pip install opencv-python dlib face_recognition\n\n"
+                                     "Continuing without facial recognition...",
+                                     parent=self)
+                self._finalize_signin()
         else:
             # Demo mode: Skip facial recognition, go straight to sign-in
             self._finalize_signin()
