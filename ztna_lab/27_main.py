@@ -55,19 +55,32 @@ def main(argv=None):
         else:  # production
             logger.info("Configuring PRODUCTION mode environment")
             # Load production environment from .env.production
-            base_dir = Path(__file__).parent if '__file__' in globals() else Path.cwd()
+            # The .env.production file is in ztna_files/, not ztna_lab/
+            if '__file__' in globals():
+                base_dir = Path(__file__).parent.parent  # Go up from ztna_lab/ to ztna_files/
+            else:
+                base_dir = Path.cwd()
+            
             prod_env_file = base_dir / ".env.production"
             logger.info(f"Loading production config from: {prod_env_file}")
+            
             if prod_env_file.exists():
+                logger.info(f"Found .env.production at: {prod_env_file}")
                 with open(prod_env_file, "r", encoding="utf-8") as f:
                     for line in f:
                         line = line.strip()
                         if line and not line.startswith("#") and "=" in line:
                             key, value = line.split("=", 1)
-                            os.environ[key.strip()] = value.strip()
+                            key = key.strip()
+                            value = value.strip()
+                            os.environ[key] = value
+                            logger.info(f"  Loaded: {key}={value if 'PASS' not in key and 'KEY' not in key else '***'}")
                 logger.info("Production config loaded successfully")
             else:
-                logger.warning(f"Production config not found at: {prod_env_file}")
+                logger.warning(f"Production config NOT found at: {prod_env_file}")
+                logger.warning(f"  Current working directory: {os.getcwd()}")
+                logger.warning(f"  __file__ available: {'__file__' in globals()}")
+                
             os.environ["ZTNA_DEMO"] = "0"
             os.environ["ZTNA_DEMO_OTP"] = "1"  # Enable OTP helper for local production testing
             os.environ.setdefault("ZTNA_DATA_DIR", "production_data")
