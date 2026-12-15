@@ -168,26 +168,32 @@ class App(_PortalUI, tk.Tk):
             from PIL import Image, ImageTk
             import os
             
-            # DATA_DIR is set in part 01 and points to the data directory
-            # For demo: DATA_DIR = "desktop_data_gui" (in ztna_files/)
-            # For production: DATA_DIR = "production_data" (in ztna_files/)
-            # So parent of DATA_DIR is ztna_files/, where assets/ is located
+            # Find the logo file. The challenge is that this code runs from ztna.py which
+            # combines all parts, so __file__ doesn't help us. We use multiple strategies:
+            # 1. Try relative to current working directory (should be ztna_files/)
+            # 2. Try relative to DATA_DIR parent (DATA_DIR is in ztna_files/)
+            # 3. Try in parent directory's ztna_files subdirectory
             
-            # Get base directory from DATA_DIR
+            possible_paths = []
+            
+            # Strategy 1: Assume we're running from ztna_files/ directory
+            possible_paths.append(os.path.join("assets", "ztna_gui_logo.png"))
+            possible_paths.append(os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"))
+            
+            # Strategy 2: Use DATA_DIR to find base (DATA_DIR should be a subdir of ztna_files/)
             if os.path.isabs(DATA_DIR):
-                base_dir = os.path.dirname(DATA_DIR)
+                # DATA_DIR is absolute, its parent should be ztna_files/
+                base_from_data = os.path.dirname(DATA_DIR)
+                possible_paths.append(os.path.join(base_from_data, "assets", "ztna_gui_logo.png"))
             else:
-                # DATA_DIR is relative, so get absolute path first
-                base_dir = os.path.dirname(os.path.abspath(DATA_DIR))
+                # DATA_DIR is relative (e.g., "production_data" or "desktop_data_gui")
+                # So ztna_files/production_data or ztna_files/desktop_data_gui
+                # We need to go up from current dir to find ztna_files, then into assets
+                possible_paths.append(os.path.join(DATA_DIR, "..", "assets", "ztna_gui_logo.png"))
             
-            # Try multiple possible paths for the logo
-            possible_paths = [
-                os.path.join(base_dir, "assets", "ztna_gui_logo.png"),  # ztna_files/assets/
-                os.path.join(os.path.dirname(base_dir), "ztna_files", "assets", "ztna_gui_logo.png"),  # In case running from parent
-                os.path.join(os.getcwd(), "ztna_files", "assets", "ztna_gui_logo.png"),  # Running from ZTNA/
-                os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),  # Running from ztna_files/
-                "assets/ztna_gui_logo.png"  # Relative fallback
-            ]
+            # Strategy 3: If running from parent directory (ZTNA/), look in ztna_files/assets/
+            possible_paths.append(os.path.join(os.getcwd(), "ztna_files", "assets", "ztna_gui_logo.png"))
+            possible_paths.append(os.path.join(os.path.dirname(os.getcwd()), "ztna_files", "assets", "ztna_gui_logo.png"))
             
             logo_path = None
             logger.info(f"Searching for logo in {len(possible_paths)} locations...")
