@@ -10,6 +10,7 @@
 
 ALERT_NOTIFICATION_QUEUE = queue.Queue(maxsize=500)
 ALERT_STATS = {"sent": 0, "failed": 0, "last_error": None}
+_alert_worker_thread = None  # Background worker thread for sending alerts
 
 def send_alert_email(severity, kind, user, device, details):
     """Send professional email alert with detailed logging information and ZTNA logo"""
@@ -476,6 +477,8 @@ def alert_manager_immediately(severity, kind, user=None, device=None, details=""
     4. Sends SMS notification  
     5. Sends webhook notification
     """
+    logger.info(f"alert_manager_immediately called: severity={severity}, kind={kind}, user={user}")
+    
     # 1. Store in database
     alert_id = db_alert(severity, kind, user, device, details, ref)
     
@@ -483,29 +486,45 @@ def alert_manager_immediately(severity, kind, user=None, device=None, details=""
         logger.error(f"Failed to store alert: {kind}")
         return None
     
+    logger.info(f"Alert stored in DB with ID: {alert_id}")
+    
     # 2. GUI event (already done in db_alert via publish_gui_event)
     
     # 3. Email notification (async to avoid blocking)
-    if os.environ.get('ZTNA_ALERT_EMAIL_ENABLED') == '1':
+    email_enabled = os.environ.get('ZTNA_ALERT_EMAIL_ENABLED')
+    logger.info(f"Email alerts: ZTNA_ALERT_EMAIL_ENABLED={email_enabled}")
+    
+    if email_enabled == '1':
         try:
             ALERT_NOTIFICATION_QUEUE.put_nowait(('email', severity, kind, user, device, details))
+            logger.info(f"Email notification queued for {kind}")
         except queue.Full:
             logger.warning("Alert notification queue is full")
+    else:
+        logger.warning(f"Email alerts disabled: ZTNA_ALERT_EMAIL_ENABLED={email_enabled}")
     
     # 4. SMS notification (async)
-    if os.environ.get('ZTNA_ALERT_SMS_ENABLED') == '1':
+    sms_enabled = os.environ.get('ZTNA_ALERT_SMS_ENABLED')
+    logger.info(f"SMS alerts: ZTNA_ALERT_SMS_ENABLED={sms_enabled}")
+    
+    if sms_enabled == '1':
         try:
             ALERT_NOTIFICATION_QUEUE.put_nowait(('sms', severity, kind, user, device, details))
+            logger.info(f"SMS notification queued for {kind}")
         except queue.Full:
             logger.warning("Alert notification queue is full")
+    else:
+        logger.warning(f"SMS alerts disabled: ZTNA_ALERT_SMS_ENABLED={sms_enabled}")
     
     # 5. Webhook notification (async)
     if os.environ.get('ZTNA_ALERT_WEBHOOK'):
         try:
             ALERT_NOTIFICATION_QUEUE.put_nowait(('webhook', severity, kind, user, device, details))
+            logger.info(f"Webhook notification queued for {kind}")
         except queue.Full:
             logger.warning("Alert notification queue is full")
     
+    logger.info(f"alert_manager_immediately completed for {kind}")
     return alert_id
 
 def alert_notification_worker():
@@ -520,16 +539,25 @@ def alert_notification_worker():
                 break
             
             notif_type, severity, kind, user, device, details = notification
+            logger.info(f"Worker processing: {notif_type} for {kind}")
             
             try:
                 if notif_type == 'email':
+                    logger.info(f"Sending email alert for {kind}")
                     send_alert_email(severity, kind, user, device, details)
+                    logger.info(f"Email sent successfully for {kind}")
                 elif notif_type == 'sms':
+                    logger.info(f"Sending SMS alert for {kind}")
                     send_alert_sms(severity, kind, user, device, details)
+                    logger.info(f"SMS sent successfully for {kind}")
                 elif notif_type == 'webhook':
+                    logger.info(f"Sending webhook alert for {kind}")
                     send_alert_webhook(severity, kind, user, device, details)
+                    logger.info(f"Webhook sent successfully for {kind}")
             except Exception as e:
                 logger.error(f"Error sending {notif_type} notification: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
             
             ALERT_NOTIFICATION_QUEUE.task_done()
             
@@ -540,9 +568,6 @@ def alert_notification_worker():
             time.sleep(1)
     
     logger.info("Alert notification worker stopped")
-
-# Start the notification worker thread
-_alert_worker_thread = None
 
 def start_alert_notification_worker():
     """Start the background alert notification worker"""
