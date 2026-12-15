@@ -168,24 +168,36 @@ class App(_PortalUI, tk.Tk):
             from PIL import Image, ImageTk
             import os
             
-            # Get the actual directory where this code file is located
-            code_dir = os.path.dirname(os.path.abspath(__file__))
-            base_dir = os.path.dirname(code_dir)  # Go up one level from ztna_lab
+            # DATA_DIR is set in part 01 and points to the data directory
+            # For demo: DATA_DIR = "desktop_data_gui" (in ztna_files/)
+            # For production: DATA_DIR = "production_data" (in ztna_files/)
+            # So parent of DATA_DIR is ztna_files/, where assets/ is located
+            
+            # Get base directory from DATA_DIR
+            if os.path.isabs(DATA_DIR):
+                base_dir = os.path.dirname(DATA_DIR)
+            else:
+                # DATA_DIR is relative, so get absolute path first
+                base_dir = os.path.dirname(os.path.abspath(DATA_DIR))
             
             # Try multiple possible paths for the logo
             possible_paths = [
                 os.path.join(base_dir, "assets", "ztna_gui_logo.png"),  # ztna_files/assets/
-                os.path.join(DATA_DIR, "..", "assets", "ztna_gui_logo.png"),
-                os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),
-                "assets/ztna_gui_logo.png"
+                os.path.join(os.path.dirname(base_dir), "ztna_files", "assets", "ztna_gui_logo.png"),  # In case running from parent
+                os.path.join(os.getcwd(), "ztna_files", "assets", "ztna_gui_logo.png"),  # Running from ZTNA/
+                os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png"),  # Running from ztna_files/
+                "assets/ztna_gui_logo.png"  # Relative fallback
             ]
             
             logo_path = None
-            for path in possible_paths:
+            logger.info(f"Searching for logo in {len(possible_paths)} locations...")
+            for i, path in enumerate(possible_paths):
                 abs_path = os.path.abspath(path)
+                logger.info(f"  [{i+1}] Trying: {abs_path} - exists={os.path.exists(abs_path)}")
                 if os.path.exists(abs_path):
                     logo_path = abs_path
-                    logger.info(f"Logo found at: {logo_path}")
+                    logger.info(f"[OK] Logo found at: {logo_path}")
+                    print(f"[OK] Logo found at: {logo_path}")
                     break
             
             if logo_path:
