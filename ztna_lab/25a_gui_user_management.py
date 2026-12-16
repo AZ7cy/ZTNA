@@ -155,9 +155,11 @@ def _add_user_dialog_impl(manager_portal):
     
     # Facial Recognition Enrollment Option (NEW)
     ttk.Separator(content).pack(fill="x", pady=(10, 10))
+    print("[DEBUG-ADD-USER] About to create Facial Recognition section...")
     ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     
     # Biometric consent checkbox (required before enrollment)
+    print("[DEBUG-ADD-USER] Creating biometric consent checkbox...")
     v_biometric_consent = tk.BooleanVar(value=False)
     consent_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
     consent_frame.pack(fill="x", pady=(0, 10))
@@ -166,6 +168,7 @@ def _add_user_dialog_impl(manager_portal):
                                     text="[REQUIRED] User has consented to biometric data collection", 
                                     variable=v_biometric_consent)
     consent_check.pack(anchor="w", pady=2)
+    print("[DEBUG-ADD-USER] Consent checkbox CREATED and PACKED!")
     
     consent_info = ttk.Label(consent_frame, 
                             text="[WARNING] Required: User must consent before biometric enrollment.\n"
@@ -176,12 +179,14 @@ def _add_user_dialog_impl(manager_portal):
     consent_info.pack(anchor="w", pady=(5, 0))
     
     # Face enrollment checkbox (only enabled when consent is given)
+    print("[DEBUG-ADD-USER] Creating enroll face checkbox...")
     v_enroll_face = tk.BooleanVar(value=False)
     enroll_check = ttk.Checkbutton(content, 
                                    text="Enroll face now (Windows Hello will open for face capture)", 
                                    variable=v_enroll_face,
                                    state="disabled")
     enroll_check.pack(anchor="w", pady=(10, 2))
+    print("[DEBUG-ADD-USER] Enroll face checkbox CREATED and PACKED!")
     
     ttk.Label(content, text="If unchecked, user will enroll face on first login", 
               style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
