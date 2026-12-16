@@ -17,6 +17,11 @@ class EmployeePortal(PortalWindow):
         self._mfa_location = None
         self._mfa_steps_completed = set()  # Track which MFA steps are done
         
+        # Face recognition state
+        self._face_ok = False  # Flag to track if face verification completed
+        self._face_progress_queue = queue.Queue()  # Thread-safe queue for progress updates
+        self._face_worker_thread = None  # Track worker thread
+        
         # Start notification client for cross-device GUI events
         self.notification_client = NotificationClient(self._handle_remote_notification)
         self.notification_client.start()
@@ -69,6 +74,8 @@ class EmployeePortal(PortalWindow):
         user, password = self.v_user.get().strip(), self.v_pass.get()
         dev, loc = self.v_dev.get().strip(), self.v_loc.get()
         
+        logger.info(f"[SIGNIN] Step 1 starting: user={user}, device={dev}, location={loc}")
+        
         if not user or not dev:
             messagebox.showerror("Sign in", "Choose an employee account that has a registered device.", parent=self); return
         
@@ -81,6 +88,8 @@ class EmployeePortal(PortalWindow):
         if not _pw_matches(password, pw_data):
             messagebox.showerror("Sign in", "Invalid username or password", parent=self); return
         
+        logger.info(f"[SIGNIN] Step 1 passed: password verified for {user}")
+        
         # Save credentials for later steps
         self._mfa_user = user
         self._mfa_password = password
@@ -90,6 +99,8 @@ class EmployeePortal(PortalWindow):
         
         # Check which MFA methods are required
         mfa_methods = user_data.get("mfa_methods", ["totp"])
+        
+        logger.info(f"[SIGNIN] Step 1 complete, proceeding to MFA (methods: {mfa_methods})")
         
         # Production mode: Show OTP delivery method choice before MFA
         if not DEMO and "totp" in mfa_methods:
@@ -483,6 +494,8 @@ class EmployeePortal(PortalWindow):
                                    parent=self)
                 return
         
+        logger.info(f"[SIGNIN] MFA complete for {self._mfa_user}, proceeding to face recognition")
+        
         # Production mode: Show facial recognition option (always show consent UI)
         if not DEMO:
             logger.info(f"[DEBUG] Production mode detected - showing facial recognition UI")
@@ -494,8 +507,21 @@ class EmployeePortal(PortalWindow):
     
     def _finalize_signin(self):
         """Final step: Submit sign-in request after all verifications"""
+        logger.info(f"[SIGNIN] _finalize_signin called for {self._mfa_user}")
+        
+        # Check if face recognition was required and completed
+        face_required = os.environ.get("ZTNA_FACE_REQUIRED", "1") == "1"
+        if not DEMO and face_required and not self._face_ok:
+            logger.error(f"[SIGNIN] BLOCKED: Face verification not completed for {self._mfa_user}")
+            messagebox.showerror("Authentication Incomplete",
+                               "Face verification must be completed before sign-in.\n\n"
+                               "Please complete the facial recognition step.",
+                               parent=self)
+            return
+        
+        logger.info(f"[SIGNIN] All checks passed, generating TOTP for {self._mfa_user}")
+        
         # All MFA steps completed - generate TOTP for the actual signin
-        # We need to get a valid TOTP code for the engine.request_signin call
         user_data = USERS[self._mfa_user]
         totp_secret = user_data.get("totp", "")
         
@@ -506,27 +532,31 @@ class EmployeePortal(PortalWindow):
             counter = int(time.time() // 30)
             msg = struct.pack(">Q", counter)
             digest = hmac.new(secret_bytes, msg, hashlib.sha1).digest()
-            o = digest[-1] & 0x0f
-            token_int = struct.unpack(">I", digest[o:o+4])[0] & 0x7fffffff
-            totp_code = f"{token_int % 1000000:06d}"
-        except Exception:
-            totp_code = ""
-        
-        # Submit signin request
-        ok, res = self.engine.request_signin(self._mfa_user, self._mfa_password, totp_code, 
-                                            self._mfa_device, self._mfa_location)
-        if not ok:
-            messagebox.showerror("Sign-in request failed", res, parent=self)
+            offset = digest[-1] & 0x0f
+            code = struct.unpack(">I", digest[offset:offset+4])[0] & 0x7fffffff
+            otp = str(code % 1000000).zfill(6)
+        except Exception as e:
+            logger.error(f"[SIGNIN] Failed to generate TOTP: {e}")
+            messagebox.showerror("Error", f"Failed to generate authentication code: {e}", parent=self)
             return
         
-        self.request_id = res
-        self.app.refresh_hub()
-        self._show_waiting()
+        logger.info(f"[SIGNIN] Submitting sign-in request for {self._mfa_user}")
+        
+        # Submit sign-in request
+        ok = self.engine.request_signin(self._mfa_user, self._mfa_password, otp, self._mfa_device, self._mfa_location)
+        if ok:
+            logger.info(f"[SIGNIN] Sign-in request submitted successfully for {self._mfa_user}")
+            self.request_id = ok  # request_signin returns the request_id on success
+            self.app.refresh_hub()
+            self._show_waiting()
+        else:
+            logger.error(f"[SIGNIN] Sign-in request failed for {self._mfa_user}")
+            messagebox.showerror("Sign-in failed", "Could not submit sign-in request", parent=self)
     
     def _show_facial_recognition(self):
         """Step 3 (Production only): Facial recognition with liveness detection"""
-        logger.info(f"[DEBUG] _show_facial_recognition called for user: {self._mfa_user}")
-        logger.info(f"[DEBUG] DEMO mode: {DEMO}")
+        logger.info(f"[SIGNIN] Face recognition step starting for user: {self._mfa_user}")
+        
         self._clear(); self.title("ZTNA Access Workspace — Facial Recognition")
         self.unbind("<Return>")
         
@@ -535,102 +565,79 @@ class EmployeePortal(PortalWindow):
         
         wrap = ttk.Frame(self, padding=(30, 22)); wrap.pack(fill="both", expand=True)
         
+        # Check if face required
+        face_required = os.environ.get("ZTNA_FACE_REQUIRED", "1") == "1"
+        
         # Check camera availability
         camera_available = is_face_recognition_available()
-        logger.info(f"[DEBUG] Camera available: {camera_available}")
+        
+        if not camera_available and face_required:
+            # Camera not available and face is required - block sign-in
+            ttk.Label(wrap, text="⚠️ Camera Not Available", 
+                      font=(UI_FONT, 14, "bold"), foreground="red").pack(anchor="w", pady=(0, 20))
+            
+            ttk.Label(wrap, text="Facial recognition is required for sign-in, but the camera is not available.\n\n"
+                                "Possible reasons:\n"
+                                "• Camera not connected or not detected\n"
+                                "• Camera in use by another application\n"
+                                "• Required dependencies not installed (opencv-python, mediapipe)\n"
+                                "• Face recognition models not downloaded\n\n"
+                                "Please resolve the issue and try again.",
+                      style="Muted.TLabel", wraplength=700).pack(anchor="w", pady=(0, 20))
+            
+            ttk.Separator(wrap).pack(fill="x", pady=(10, 14))
+            actions = ttk.Frame(wrap); actions.pack(fill="x")
+            ttk.Button(actions, text="← Back to Login", command=self._show_login).pack(side="left")
+            ttk.Button(actions, text="Retry", style="Primary.TButton", 
+                      command=self._show_facial_recognition).pack(side="right")
+            return
         
         # Check if user has enrolled face
-        try:
-            has_face = has_enrolled_face(self._mfa_user)
-            logger.info(f"[DEBUG] User {self._mfa_user} has enrolled face: {has_face}")
-        except Exception as e:
-            logger.error(f"Error checking face enrollment: {e}")
-            has_face = False
+        enrolled = has_enrolled_face(self._mfa_user)
         
-        # Show camera warning if not available
-        if not camera_available:
-            warning_frame = ttk.Frame(wrap, relief="solid", borderwidth=2, padding=15)
-            warning_frame.pack(fill="x", pady=(0, 20))
+        if not enrolled:
+            # First-time setup: enrollment required
+            logger.info(f"[SIGNIN] First-time face enrollment required for {self._mfa_user}")
             
-            ttk.Label(warning_frame, text="[WARNING] Camera Not Detected", 
-                     font=(UI_FONT, 11, "bold"), foreground="#f39c12").pack(anchor="w", pady=(0, 10))
-            
-            warning_text = (
-                "No camera was detected on this system.\n\n"
-                "To use facial recognition:\n"
-                "• Connect a webcam or enable your built-in camera\n"
-                "• Ensure camera drivers are installed\n"
-                "• Check camera permissions in Windows Settings\n\n"
-                "You can skip facial recognition for now and complete enrollment later."
-            )
-            ttk.Label(warning_frame, text=warning_text, 
-                     font=(UI_FONT, 9), wraplength=580, justify="left").pack(anchor="w")
-        
-        if not has_face:
-            # First time: Enrollment
-            logger.info(f"[DEBUG] Showing enrollment UI (user has not enrolled face)")
-            ttk.Label(wrap, text="First Time Setup: Face Enrollment", 
+            ttk.Label(wrap, text="👤 First-Time Face Enrollment Required", 
                       font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
             
-            # Biometric consent requirement
-            logger.info(f"[DEBUG] Creating biometric consent checkbox...")
-            consent_frame = ttk.Frame(wrap, relief="solid", borderwidth=2, padding=15)
+            ttk.Label(wrap, text="To complete your sign-in, you need to enroll your face for biometric authentication.\n\n"
+                                "This is a one-time setup that takes about 20-30 seconds.",
+                      style="Muted.TLabel", wraplength=700).pack(anchor="w", pady=(0, 20))
+            
+            # Biometric consent (required)
+            consent_frame = ttk.Frame(wrap, relief="solid", borderwidth=1, padding=10)
             consent_frame.pack(fill="x", pady=(0, 20))
             
-            ttk.Label(consent_frame, text="⚠️ BIOMETRIC DATA CONSENT REQUIRED", 
-                     font=(UI_FONT, 11, "bold"), foreground="#d9534f").pack(anchor="w", pady=(0, 10))
-            
-            consent_text = (
-                "Before enrolling your face, please read and consent to the following:\n\n"
-                "• Your facial biometric data will be collected and stored securely\n"
-                "• Data is encrypted and stored in Windows TPM (Trusted Platform Module)\n"
-                "• Biometric data is used ONLY for identity verification\n"
-                "• Data will NOT be shared with third parties\n"
-                "• You can revoke consent by contacting your administrator\n"
-                "• Enrollment is voluntary but required for production access"
-            )
-            ttk.Label(consent_frame, text=consent_text, 
-                     font=(UI_FONT, 9), wraplength=580, justify="left").pack(anchor="w", pady=(0, 15))
-            
             self.v_biometric_consent = tk.BooleanVar(value=False)
-            consent_check = ttk.Checkbutton(consent_frame, 
-                                           text="✓ I consent to biometric data collection and storage",
-                                           variable=self.v_biometric_consent,
-                                           style="Primary.TCheckbutton")
-            consent_check.pack(anchor="w")
+            ttk.Checkbutton(consent_frame, 
+                           text="I consent to biometric data collection for authentication purposes", 
+                           variable=self.v_biometric_consent).pack(anchor="w", pady=2)
             
-            ttk.Separator(wrap).pack(fill="x", pady=15)
+            ttk.Label(consent_frame, 
+                     text="Your facial biometric data will be stored securely and used only for authentication.\n"
+                          "It will never be shared with third parties.",
+                     style="Muted.TLabel", font=(UI_FONT, 8)).pack(anchor="w", pady=(5, 0))
             
-            ttk.Label(wrap, text="Enrollment Steps:", 
-                      font=(UI_FONT, 10, "bold")).pack(anchor="w", pady=(0, 10))
-            
-            steps = [
-                "1. Position your face in the camera view",
-                "2. Follow the on-screen liveness checks (blink, head movement)",
-                "3. Your face will be enrolled for future logins"
-            ]
-            for step in steps:
-                ttk.Label(wrap, text=step, font=(UI_FONT, 10)).pack(anchor="w", pady=3)
-            
-            ttk.Separator(wrap).pack(fill="x", pady=15)
-            
-            self.v_face_status = tk.StringVar(value="Please check the consent box to enable enrollment")
+            # Progress display
+            self.v_face_status = tk.StringVar(value="Check the consent box above to begin enrollment")
             ttk.Label(wrap, textvariable=self.v_face_status, style="Muted.TLabel", 
-                     wraplength=600).pack(anchor="w", pady=(0, 20))
+                     wraplength=700).pack(anchor="w", pady=(0, 20))
             
-            # Action buttons
+            # Actions
+            ttk.Separator(wrap).pack(fill="x", pady=(10, 14))
             actions = ttk.Frame(wrap); actions.pack(fill="x")
-            ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
             
-            # Skip button (always available, but show warning if skipping)
-            ttk.Button(actions, text="Skip for Now", 
-                      command=lambda: self._skip_facial_recognition_with_warning()).pack(side="left", padx=10)
+            if not face_required:
+                ttk.Button(actions, text="Skip for Now", 
+                          command=self._skip_facial_recognition_with_audit).pack(side="left", padx=10)
             
             self.enroll_btn = ttk.Button(actions, text="Start Enrollment", style="Primary.TButton", 
                       command=self._start_face_enrollment, state="disabled")
             self.enroll_btn.pack(side="right")
             
-            # Enable/disable enrollment button based on consent AND camera
+            # Enable enrollment button when consent is given AND camera available
             def on_consent_change():
                 if self.v_biometric_consent.get():
                     if camera_available:
@@ -638,59 +645,64 @@ class EmployeePortal(PortalWindow):
                         self.v_face_status.set("Click 'Start Enrollment' to begin")
                     else:
                         self.enroll_btn.configure(state="disabled")
-                        self.v_face_status.set("[WARNING] Camera not available - cannot enroll. Click 'Skip for Now' to proceed.")
+                        self.v_face_status.set("Camera not available - please connect camera and retry")
                 else:
                     self.enroll_btn.configure(state="disabled")
-                    self.v_face_status.set("Please check the consent box to enable enrollment")
+                    self.v_face_status.set("Check the consent box above to begin enrollment")
             
             self.v_biometric_consent.trace_add("write", lambda *args: on_consent_change())
+        
         else:
-            # Subsequent logins: Verification
-            ttk.Label(wrap, text="Face Verification Required", 
+            # User already enrolled: verification required
+            logger.info(f"[SIGNIN] Face verification required for {self._mfa_user}")
+            
+            ttk.Label(wrap, text="🔐 Identity Verification", 
                       font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
             
-            ttk.Label(wrap, text="Please complete the liveness checks to verify your identity:", 
-                      style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 15))
+            ttk.Label(wrap, text="Please verify your identity using facial recognition.\n\n"
+                                "You will be asked to complete random liveness challenges.",
+                      style="Muted.TLabel", wraplength=700).pack(anchor="w", pady=(0, 20))
             
-            checks = [
-                "✓ Blink detection - You'll be asked to blink",
-                "✓ Head movement - Turn your head as directed",
-                "✓ Challenge-response - Follow random prompts"
-            ]
-            for check in checks:
-                ttk.Label(wrap, text=check, font=(UI_FONT, 10)).pack(anchor="w", pady=3)
-            
-            ttk.Separator(wrap).pack(fill="x", pady=20)
-            
-            self.v_face_status = tk.StringVar(value="Click 'Start Verification' to begin")
+            # Progress display
+            self.v_face_status = tk.StringVar(value="Click 'Start Verification' when ready")
             ttk.Label(wrap, textvariable=self.v_face_status, style="Muted.TLabel", 
-                     wraplength=600).pack(anchor="w", pady=(0, 20))
+                     wraplength=700).pack(anchor="w", pady=(0, 20))
             
-            # Action buttons
+            # Actions
+            ttk.Separator(wrap).pack(fill="x", pady=(10, 14))
             actions = ttk.Frame(wrap); actions.pack(fill="x")
-            ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
             
-            # Skip button for users who don't want to verify face right now
-            ttk.Button(actions, text="Skip Face Verification", 
-                      command=lambda: self._skip_facial_recognition_with_warning()).pack(side="left", padx=10)
+            if not face_required:
+                ttk.Button(actions, text="Skip Verification", 
+                          command=self._skip_facial_recognition_with_audit).pack(side="left", padx=10)
             
             ttk.Button(actions, text="Start Verification", style="Primary.TButton", 
                       command=self._start_face_verification).pack(side="right")
     
-    def _skip_facial_recognition_with_warning(self):
-        """Skip facial recognition and proceed to workspace"""
+    def _skip_facial_recognition_with_audit(self):
+        """Skip facial recognition with audit logging"""
+        logger.warning(f"[SIGNIN] Face recognition skipped by {self._mfa_user}")
+        
+        # Audit log the skip
+        try:
+            audit(user=self._mfa_user, device=self._mfa_device, resource="face-verification", 
+                  decision="DENY", reasons=["Face verification skipped by user"])
+        except Exception as e:
+            logger.error(f"Failed to audit face skip: {e}")
+        
         result = messagebox.askyesno(
             "Skip Facial Recognition",
             "Are you sure you want to skip facial recognition?\n\n"
-            "• You can enroll your face later from Settings\n"
-            "• Facial recognition adds an extra layer of security\n"
-            "• You will still have access to the workspace\n\n"
+            "• This will be logged in the audit trail\n"
+            "• Your account may be flagged for review\n"
+            "• You can enroll your face later from Settings\n\n"
             "Skip facial recognition now?",
             parent=self
         )
         
         if result:
-            logger.info(f"User {self._mfa_user} skipped facial recognition")
+            # Set face_ok to False (skipped, not completed)
+            self._face_ok = False
             self._finalize_signin()
     
     def _start_face_enrollment(self):
@@ -705,37 +717,64 @@ class EmployeePortal(PortalWindow):
         self.v_face_status.set("Opening camera for enrollment...")
         self.update()
         
+        logger.info(f"[SIGNIN] Starting face enrollment for {self._mfa_user}")
+        
+        # Run enrollment in separate thread
+        def enroll_thread():
+            try:
+                # Record consent in USERS
+                if self._mfa_user in USERS:
+                    USERS[self._mfa_user]["biometric_consent_given"] = True
+                    USERS[self._mfa_user]["biometric_consent_at"] = time.time()
+                    _persist_users()
+                
+                success, message = enroll_face_interactive(self._mfa_user, consent_given=True)
+                
+                # Queue result for main thread
+                self._face_progress_queue.put(("enrollment_result", success, message))
+            
+            except Exception as e:
+                logger.error(f"Face enrollment error: {e}", exc_info=True)
+                self._face_progress_queue.put(("enrollment_result", False, str(e)))
+        
+        self._face_worker_thread = threading.Thread(target=enroll_thread, daemon=True)
+        self._face_worker_thread.start()
+        
+        # Start polling for results
+        self._poll_face_progress()
+    
+    def _poll_face_progress(self):
+        """Poll face progress queue from main thread"""
         try:
-            # Run enrollment in a separate thread to avoid blocking GUI
-            def enroll_thread():
-                try:
-                    # Pass consent_given=True since user checked the checkbox
-                    success, message = enroll_face_interactive(self._mfa_user, consent_given=True)
-                    # Update GUI from main thread
-                    self.after(0, lambda: self._handle_enrollment_result(success, message))
-                except Exception as e:
-                    self.after(0, lambda: self._handle_enrollment_result(False, str(e)))
-            
-            import threading
-            thread = threading.Thread(target=enroll_thread, daemon=True)
-            thread.start()
-            
-        except Exception as e:
-            logger.error(f"Error starting face enrollment: {e}")
-            messagebox.showerror("Enrollment Error", f"Could not start enrollment: {e}", parent=self)
-            self.v_face_status.set("Enrollment failed - click to retry")
+            while True:
+                msg_type, *args = self._face_progress_queue.get_nowait()
+                
+                if msg_type == "enrollment_result":
+                    success, message = args
+                    self._handle_enrollment_result(success, message)
+                    return
+                
+                elif msg_type == "verification_result":
+                    success, message = args
+                    self._handle_verification_result(success, message)
+                    return
+        
+        except queue.Empty:
+            # Queue empty, check again in 100ms
+            self.after(100, self._poll_face_progress)
     
     def _handle_enrollment_result(self, success, message):
-        """Handle enrollment result from background thread"""
+        """Handle enrollment result in main thread"""
         if success:
-            self.v_face_status.set("✓ Face enrolled successfully!")
-            messagebox.showinfo("Enrollment Complete", 
-                              "Your face has been enrolled successfully. You can now sign in.", 
-                              parent=self)
-            # Proceed to sign-in
-            self._finalize_signin()
+            logger.info(f"[SIGNIN] Face enrollment successful for {self._mfa_user}")
+            self.v_face_status.set(f"✓ Enrollment successful! {message}")
+            self._face_ok = True
+            
+            # Proceed to finalize (no second verification needed after enrollment)
+            self.after(1000, self._finalize_signin)
         else:
-            self.v_face_status.set(f"⚠️ Enrollment failed: {message}")
+            logger.warning(f"[SIGNIN] Face enrollment failed for {self._mfa_user}: {message}")
+            self.v_face_status.set(f"⚠ Enrollment failed: {message}")
             messagebox.showerror("Enrollment Failed", 
                                f"Face enrollment failed: {message}\n\nPlease try again.", 
                                parent=self)
@@ -745,38 +784,41 @@ class EmployeePortal(PortalWindow):
         self.v_face_status.set("Opening camera for verification...")
         self.update()
         
-        try:
-            # Run verification in a separate thread to avoid blocking GUI
-            def verify_thread():
-                try:
-                    success, message = verify_face_with_liveness(self._mfa_user)
-                    # Update GUI from main thread
-                    self.after(0, lambda: self._handle_verification_result(success, message))
-                except Exception as e:
-                    self.after(0, lambda: self._handle_verification_result(False, str(e)))
+        logger.info(f"[SIGNIN] Starting face verification for {self._mfa_user}")
+        
+        # Run verification in separate thread
+        def verify_thread():
+            try:
+                success, message = verify_face_with_liveness(self._mfa_user)
+                
+                # Queue result for main thread
+                self._face_progress_queue.put(("verification_result", success, message))
             
-            import threading
-            thread = threading.Thread(target=verify_thread, daemon=True)
-            thread.start()
-            
-        except Exception as e:
-            logger.error(f"Error starting face verification: {e}")
-            messagebox.showerror("Verification Error", f"Could not start verification: {e}", parent=self)
-            self.v_face_status.set("Verification failed - click to retry")
+            except Exception as e:
+                logger.error(f"Face verification error: {e}", exc_info=True)
+                self._face_progress_queue.put(("verification_result", False, str(e)))
+        
+        self._face_worker_thread = threading.Thread(target=verify_thread, daemon=True)
+        self._face_worker_thread.start()
+        
+        # Start polling for results
+        self._poll_face_progress()
     
     def _handle_verification_result(self, success, message):
-        """Handle verification result from background thread"""
+        """Handle verification result in main thread"""
         if success:
-            self.v_face_status.set("✓ Face verified successfully!")
-            messagebox.showinfo("Verification Complete", 
-                              "Your identity has been verified successfully.", 
-                              parent=self)
-            # Proceed to sign-in
-            self._finalize_signin()
+            logger.info(f"[SIGNIN] Face verification successful for {self._mfa_user}")
+            self.v_face_status.set(f"✓ Identity verified! {message}")
+            self._face_ok = True
+            
+            # Proceed to finalize
+            self.after(1000, self._finalize_signin)
         else:
-            self.v_face_status.set(f"⚠️ Verification failed: {message}")
+            logger.warning(f"[SIGNIN] Face verification failed for {self._mfa_user}: {message}")
+            self.v_face_status.set(f"⚠ Verification failed: {message}")
             messagebox.showerror("Verification Failed", 
-                               f"Face verification failed: {message}\n\nPlease try again or contact your administrator.", 
+                               f"Face verification failed: {message}\n\n"
+                               "Please try again or contact your administrator.", 
                                parent=self)
 
     def _demo_otp(self):
