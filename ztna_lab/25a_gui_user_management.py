@@ -566,21 +566,69 @@ def _edit_user_dialog_impl(manager_portal, username):
             messagebox.showerror("Error", "At least one MFA method must be selected", parent=dialog)
             return
         
+        # Track changes for audit log
+        old_data = {
+            "first_name": user_data.get("first_name", ""),
+            "last_name": user_data.get("last_name", ""),
+            "email": user_data.get("email", ""),
+            "phone": user_data.get("phone", ""),
+            "role": user_data.get("role", ""),
+            "shift": user_data.get("shift", ""),
+            "mfa_methods": user_data.get("mfa_methods", [])
+        }
+        
+        new_data = {
+            "first_name": v_first.get().strip(),
+            "last_name": v_last.get().strip(),
+            "email": v_email.get().strip(),
+            "phone": v_phone.get().strip(),
+            "role": v_role.get(),
+            "shift": v_shift.get(),
+            "mfa_methods": mfa_methods
+        }
+        
+        # Log what changed
+        changes = []
+        for key in old_data:
+            if old_data[key] != new_data[key]:
+                changes.append(f"{key}: '{old_data[key]}' -> '{new_data[key]}'")
+        
         # Update user data
         try:
-            USERS[username]["first_name"] = v_first.get().strip()
-            USERS[username]["last_name"] = v_last.get().strip()
-            USERS[username]["email"] = v_email.get().strip()
-            USERS[username]["phone"] = v_phone.get().strip()
-            USERS[username]["role"] = v_role.get()
-            USERS[username]["shift"] = v_shift.get()
-            USERS[username]["mfa_methods"] = mfa_methods
+            USERS[username]["first_name"] = new_data["first_name"]
+            USERS[username]["last_name"] = new_data["last_name"]
+            USERS[username]["email"] = new_data["email"]
+            USERS[username]["phone"] = new_data["phone"]
+            USERS[username]["role"] = new_data["role"]
+            USERS[username]["shift"] = new_data["shift"]
+            USERS[username]["mfa_methods"] = new_data["mfa_methods"]
             _save_users_file()
+            
+            # Audit log the changes
+            if changes:
+                change_summary = ", ".join(changes)
+                logger.info(f"User '{username}' updated by manager. Changes: {change_summary}")
+                try:
+                    audit(user=username, device="manager-console", resource="user-profile", 
+                          decision="ALLOW", reasons=[f"User profile updated: {change_summary}"])
+                except Exception as audit_err:
+                    logger.error(f"Failed to audit user update: {audit_err}")
+                
+                # Alert on role change (security-sensitive)
+                if old_data["role"] != new_data["role"]:
+                    try:
+                        alert_manager_immediately("MEDIUM", "USER_ROLE_CHANGED", username, "manager-console",
+                                                f"User role changed from '{old_data['role']}' to '{new_data['role']}' by manager")
+                    except Exception as alert_err:
+                        logger.error(f"Failed to send role change alert: {alert_err}")
+            else:
+                logger.info(f"User '{username}' profile opened for edit but no changes made")
             
             messagebox.showinfo("Success", f"User '{username}' updated successfully", parent=dialog)
             dialog.destroy()
             manager_portal._refresh_users_tree()
         except Exception as e:
+            logger.error(f"Failed to update user '{username}': {e}")
             messagebox.showerror("Error", f"Failed to update user: {str(e)}", parent=dialog)
     
     ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="right", padx=(6, 0))
