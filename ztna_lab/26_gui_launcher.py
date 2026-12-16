@@ -145,15 +145,14 @@ class App(_PortalUI, tk.Tk):
         self._init_ui()
         self.title("ZTNA Access Workspace")
         self.geometry("1000x740"); self.minsize(880, 680)
-        if DEMO:
-            load_persisted_devices()
-            if not POSTURE_KEYS: POSTURE_KEYS.update(_demo_posture_keys())
         apply_blue_white_theme(self)
         self.portals = []
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build_hub()
         self._schedule("hub", 1500, self._hub_tick)
-        if DEMO: self.after(450, self._show_bootstrap_credentials)
+        if DEMO: 
+            self.after(450, self._show_bootstrap_credentials)
+            if not POSTURE_KEYS: POSTURE_KEYS.update(_demo_posture_keys())
 
     def _build_hub(self):
         self._band("Secure access to your work", "")
