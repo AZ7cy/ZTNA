@@ -322,9 +322,21 @@ def enroll_face_interactive(username, consent_given=False):
         logger.info(f"Starting face enrollment for {username}")
         
         # Launch worker process
-        worker_path = Path(__file__).parent.parent / "face_worker.py"
-        if not worker_path.exists():
-            return False, f"Face worker not found: {worker_path}"
+        # Find worker relative to DATA_DIR or current directory
+        worker_path = None
+        potential_paths = [
+            Path(__file__).parent.parent / "face_worker.py",  # Try part file location
+            Path(DATA_DIR).parent / "face_worker.py",  # Try relative to data dir
+            Path.cwd() / "face_worker.py",  # Try current directory
+        ]
+        
+        for path in potential_paths:
+            if path.exists():
+                worker_path = path
+                break
+        
+        if worker_path is None:
+            return False, f"Face worker not found in any of: {[str(p) for p in potential_paths]}"
         
         cmd = [sys.executable, str(worker_path), "enroll", username]
         
@@ -436,9 +448,21 @@ def verify_face_with_liveness(username):
         logger.debug(f"Generated challenges for {username}: {[c['action'] for c in challenges]}")
         
         # Launch worker process
-        worker_path = Path(__file__).parent.parent / "face_worker.py"
-        if not worker_path.exists():
-            return False, f"Face worker not found: {worker_path}"
+        # Find worker relative to DATA_DIR or current directory
+        worker_path = None
+        potential_paths = [
+            Path(__file__).parent.parent / "face_worker.py",  # Try part file location
+            Path(DATA_DIR).parent / "face_worker.py",  # Try relative to data dir
+            Path.cwd() / "face_worker.py",  # Try current directory
+        ]
+        
+        for path in potential_paths:
+            if path.exists():
+                worker_path = path
+                break
+        
+        if worker_path is None:
+            return False, f"Face worker not found in any of: {[str(p) for p in potential_paths]}"
         
         cmd = [
             sys.executable,
