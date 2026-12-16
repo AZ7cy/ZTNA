@@ -485,9 +485,11 @@ class EmployeePortal(PortalWindow):
         
         # Production mode: Show facial recognition option (always show consent UI)
         if not DEMO:
+            logger.info(f"[DEBUG] Production mode detected - showing facial recognition UI")
             self._show_facial_recognition()
         else:
             # Demo mode: Skip facial recognition, go straight to sign-in
+            logger.info(f"[DEBUG] Demo mode detected - skipping facial recognition")
             self._finalize_signin()
     
     def _finalize_signin(self):
@@ -523,6 +525,8 @@ class EmployeePortal(PortalWindow):
     
     def _show_facial_recognition(self):
         """Step 3 (Production only): Facial recognition with liveness detection"""
+        logger.info(f"[DEBUG] _show_facial_recognition called for user: {self._mfa_user}")
+        logger.info(f"[DEBUG] DEMO mode: {DEMO}")
         self._clear(); self.title("ZTNA Access Workspace — Facial Recognition")
         self.unbind("<Return>")
         
@@ -533,10 +537,12 @@ class EmployeePortal(PortalWindow):
         
         # Check camera availability
         camera_available = is_face_recognition_available()
+        logger.info(f"[DEBUG] Camera available: {camera_available}")
         
         # Check if user has enrolled face
         try:
             has_face = has_enrolled_face(self._mfa_user)
+            logger.info(f"[DEBUG] User {self._mfa_user} has enrolled face: {has_face}")
         except Exception as e:
             logger.error(f"Error checking face enrollment: {e}")
             has_face = False
@@ -562,10 +568,12 @@ class EmployeePortal(PortalWindow):
         
         if not has_face:
             # First time: Enrollment
+            logger.info(f"[DEBUG] Showing enrollment UI (user has not enrolled face)")
             ttk.Label(wrap, text="First Time Setup: Face Enrollment", 
                       font=(UI_FONT, 14, "bold")).pack(anchor="w", pady=(0, 20))
             
             # Biometric consent requirement
+            logger.info(f"[DEBUG] Creating biometric consent checkbox...")
             consent_frame = ttk.Frame(wrap, relief="solid", borderwidth=2, padding=15)
             consent_frame.pack(fill="x", pady=(0, 20))
             
