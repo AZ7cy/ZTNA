@@ -35,12 +35,14 @@
 - Instructions: `ACTION_REQUIRED_NOW.txt`, `READ_ME_FIRST.txt`, `START_HERE.txt`
 - Security reports: `SECURITY_INCIDENT_REPORT.md`, `SECURITY_CLEANUP_COMPLETE.md`
 
-**Kept (5 essential docs):**
+**Kept (6 essential docs + ztna_lab/README.md):**
 - `README.md` - Project overview
 - `SECURITY.md` - Security documentation
 - `LICENSE` - License information
 - `PRODUCTION_SETUP.md` - Production deployment guide
 - `FACIAL_RECOGNITION_GUIDE.md` - Face recognition setup
+- `CLEANUP_SUMMARY.md` - This cleanup documentation
+- `ztna_lab/README.md` - Source code structure guide
 
 ### 5. Duplicate Files
 **Removed identical copies:**
@@ -100,7 +102,9 @@ ztna_files/
 
 ## Archive Location
 
-All removed files are in: `ZTNA/_archive/`
+All removed files are in: `ZTNA/_archive/` (98 files, ~4 MB total)
+
+**Note:** MANAGER_CREDENTIALS.md was checked before archiving - it contained only default credentials (Ztna/Ztna123), no real passwords.
 
 If you need any archived file, it's still there. You can safely delete `_archive/` after verifying everything works.
 
