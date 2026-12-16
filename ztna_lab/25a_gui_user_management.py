@@ -419,6 +419,11 @@ def _edit_user_dialog_impl(manager_portal, username):
         return
     
     user_data = USERS[username]
+    print(f"[DEBUG-EDIT] Loading data for user: {username}")
+    print(f"[DEBUG-EDIT] User data: {user_data}")
+    print(f"[DEBUG-EDIT] First name from data: '{user_data.get('first_name', '')}'")
+    print(f"[DEBUG-EDIT] Last name from data: '{user_data.get('last_name', '')}'")
+    print(f"[DEBUG-EDIT] Email from data: '{user_data.get('email', '')}'")
     
     dialog = tk.Toplevel(manager_portal)
     dialog.title(f"ZTNA - Edit User: {username}")
