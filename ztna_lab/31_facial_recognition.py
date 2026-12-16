@@ -1,138 +1,309 @@
-# Part 31 of ztna.py - Facial Recognition with Windows Hello
+# Part 31 of ztna.py - Facial Recognition with Real Camera-Based Liveness Detection
 # Not a standalone module: ztna.py runs every part in order in one shared namespace, so names
 # defined in earlier parts are used here without imports. See ztna_lab/README.md.
 # pyright: reportUndefinedVariable=false
 
 """
-Facial Recognition Authentication using Windows Hello
-======================================================
+Real Facial Recognition with Liveness Detection
+================================================
 
-Production-only feature that provides facial recognition as an MFA method.
-Uses Windows Hello biometric authentication for enterprise-grade security.
+Production-only feature using OpenCV YuNet face detection, SFace embeddings,
+and MediaPipe-based liveness checks (blink detection, head pose estimation).
 
-Features:
-- Windows Hello facial recognition (hardware-accelerated)
-- Built-in liveness detection (IR sensors, 3D depth)
-- Secure enrollment and verification
-- No external dependencies required
-
-Flow:
-1. First-time: Enroll face using Windows Hello
-2. Subsequent logins: Verify face with Windows Hello
-
-Storage:
-- Biometric data stored in Windows TPM (Trusted Platform Module)
-- Enrollment status tracked in user database
-- No actual photos stored (privacy-compliant)
-- Enterprise-grade security
+Security Notice:
+- 2D webcam liveness reduces casual spoofing but can be defeated by high-quality
+  video replays or deepfakes
+- Used as THIRD factor (after password + MFA), not standalone
+- Templates are encrypted and stored separately from user data
+- See FACE_README.md for full details
 """
 
 import threading
 import subprocess
 import json
+import time
+import sys
+import random
+from collections import deque
 
-# Face recognition storage
-FACE_ENROLLMENTS = {}  # username -> enrollment timestamp
+# Face recognition state
+FACE_ENROLLMENTS = {}  # username -> {"embedding": [...], "enrolled_at": timestamp}
 FACE_ENROLLMENT_LOCK = threading.Lock()
+FACE_TEMPLATES_FILE = None  # Set during init
+CAMERA_AVAILABLE_CACHE = None  # (result, timestamp) tuple
+CAMERA_CACHE_TTL = 30  # seconds
+VERIFICATION_FAILURES = {}  # username -> deque of failure timestamps
+FAILURE_WINDOW = 600  # 10 minutes in seconds
+FAILURE_THRESHOLD = 3  # Alert after 3 failures
+
+# Configuration from environment
+FACE_REQUIRED = True  # Set during init from ZTNA_FACE_REQUIRED
+SIMILARITY_THRESHOLD = 0.363  # SFace recommended threshold
+
+def _get_face_templates_path():
+    """Get path to face templates file"""
+    return os.path.join(DATA_DIR, "face_templates.json")
+
+def _encrypt_template(template_data):
+    """Encrypt face template with AES-GCM"""
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise RuntimeError("cryptography package required for face template encryption")
+    
+    nonce = secrets.token_bytes(12)
+    cipher = AESGCM(_totp_wrap_key())
+    
+    # Serialize template data as JSON
+    plaintext = json.dumps(template_data).encode('utf-8')
+    ciphertext = cipher.encrypt(nonce, plaintext, b"ztna-face-v1")
+    
+    # Return base64-encoded nonce + ciphertext
+    blob = nonce + ciphertext
+    return "v1:" + base64.urlsafe_b64encode(blob).decode().rstrip("=")
+
+def _decrypt_template(encrypted):
+    """Decrypt face template"""
+    if not isinstance(encrypted, str) or not encrypted.startswith("v1:"):
+        raise ValueError("Invalid encrypted template format")
+    
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise RuntimeError("cryptography package required for face template decryption")
+    
+    try:
+        blob = base64.urlsafe_b64decode(encrypted[3:] + "=" * ((4-len(encrypted[3:])%4)%4))
+        if len(blob) < 29:
+            raise ValueError("Encrypted blob too short")
+        
+        nonce = blob[:12]
+        ciphertext = blob[12:]
+        
+        plaintext = AESGCM(_totp_wrap_key()).decrypt(nonce, ciphertext, b"ztna-face-v1")
+        return json.loads(plaintext.decode('utf-8'))
+    except Exception:
+        raise RuntimeError("Failed to decrypt face template - check wrapping key")
+
+def _load_face_templates():
+    """Load face templates from encrypted file"""
+    templates = {}
+    templates_path = _get_face_templates_path()
+    
+    try:
+        with open(templates_path, 'r', encoding='utf-8') as f:
+            encrypted_data = json.load(f)
+        
+        for username, encrypted_template in encrypted_data.items():
+            try:
+                templates[username] = _decrypt_template(encrypted_template)
+            except Exception as e:
+                logger.error(f"Failed to decrypt template for {username}: {e}")
+    except FileNotFoundError:
+        pass  # No templates file yet
+    except Exception as e:
+        logger.error(f"Failed to load face templates: {e}")
+    
+    return templates
+
+def _save_face_templates():
+    """Save face templates to encrypted file"""
+    templates_path = _get_face_templates_path()
+    Path(templates_path).parent.mkdir(parents=True, exist_ok=True)
+    
+    encrypted_data = {}
+    with FACE_ENROLLMENT_LOCK:
+        for username, template in FACE_ENROLLMENTS.items():
+            try:
+                encrypted_data[username] = _encrypt_template(template)
+            except Exception as e:
+                logger.error(f"Failed to encrypt template for {username}: {e}")
+    
+    _atomic_json_replace(templates_path, encrypted_data)
+
+def _probe_camera():
+    """Probe for working camera (non-blocking, cached)"""
+    global CAMERA_AVAILABLE_CACHE
+    
+    # Check cache first
+    now = time.time()
+    if CAMERA_AVAILABLE_CACHE is not None:
+        result, timestamp = CAMERA_AVAILABLE_CACHE
+        if now - timestamp < CAMERA_CACHE_TTL:
+            return result
+    
+    # Quick check: can we import dependencies?
+    try:
+        import cv2
+        import numpy
+        import mediapipe
+    except ImportError as e:
+        logger.warning(f"Face recognition dependencies not available: {e}")
+        CAMERA_AVAILABLE_CACHE = (False, now)
+        return False
+    
+    # Quick check: can we open a camera?
+    try:
+        # Try index 0 only for quick check
+        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            cap.release()
+            if ret:
+                CAMERA_AVAILABLE_CACHE = (True, now)
+                return True
+        cap.release()
+    except Exception as e:
+        logger.warning(f"Camera probe failed: {e}")
+    
+    CAMERA_AVAILABLE_CACHE = (False, now)
+    return False
 
 def is_face_recognition_available():
-    """Check if facial recognition (Windows Hello) is available"""
-    if os.name != 'nt':  # Not Windows
-        logger.warning("Windows Hello is only available on Windows")
+    """Check if facial recognition is available (cached, non-blocking)"""
+    if os.name != 'nt':
+        logger.warning("Facial recognition is currently Windows-only")
         return False
     
-    try:
-        # Check if camera is available
-        result = subprocess.run(
-            ['powershell', '-Command', 
-             'Get-WmiObject -Class Win32_PnPEntity | Where-Object {$_.Name -like "*camera*" -or $_.Name -like "*webcam*"} | Select-Object -First 1'],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        
-        if result.returncode == 0 and result.stdout.strip():
-            logger.info("Camera detected - Windows Hello facial recognition available")
-            return True
-        else:
-            logger.warning("No camera detected - facial recognition unavailable")
-            return False
-    except Exception as e:
-        logger.error(f"Error checking Windows Hello availability: {e}")
-        return False
+    return _probe_camera()
 
 def initialize_face_recognition():
-    """Initialize face recognition system"""
-    if not is_face_recognition_available():
-        logger.warning("Windows Hello facial recognition not available")
-        return False
+    """Initialize face recognition system (call after USERS is loaded)"""
+    global FACE_TEMPLATES_FILE, FACE_REQUIRED, SIMILARITY_THRESHOLD
     
-    # Load face enrollment data from database
+    FACE_TEMPLATES_FILE = _get_face_templates_path()
+    
+    # Load environment configuration
+    FACE_REQUIRED = os.environ.get("ZTNA_FACE_REQUIRED", "1") == "1"
+    
+    threshold_str = os.environ.get("ZTNA_FACE_SIMILARITY_THRESHOLD", "0.363")
     try:
-        load_face_enrollments()
-        logger.info("Windows Hello face recognition system initialized")
-        return True
+        SIMILARITY_THRESHOLD = float(threshold_str)
+    except ValueError:
+        logger.warning(f"Invalid ZTNA_FACE_SIMILARITY_THRESHOLD: {threshold_str}, using default 0.363")
+        SIMILARITY_THRESHOLD = 0.363
+    
+    # Load templates
+    try:
+        templates = _load_face_templates()
+        with FACE_ENROLLMENT_LOCK:
+            FACE_ENROLLMENTS.update(templates)
+        logger.info(f"Loaded {len(templates)} face template(s)")
     except Exception as e:
         logger.error(f"Failed to initialize face recognition: {e}")
         return False
-
-def load_face_enrollments():
-    """Load face enrollment status from users database"""
-    global FACE_ENROLLMENTS
     
-    with FACE_ENROLLMENT_LOCK:
-        for username, user_data in USERS.items():
-            if user_data.get('face_enrolled'):
-                FACE_ENROLLMENTS[username] = user_data.get('face_enrolled_at', time.time())
-                logger.debug(f"Loaded face enrollment for {username}")
+    logger.info(f"Face recognition initialized (required={FACE_REQUIRED}, threshold={SIMILARITY_THRESHOLD})")
+    return True
 
 def has_enrolled_face(username):
     """Check if user has enrolled their face"""
     with FACE_ENROLLMENT_LOCK:
-        return username in FACE_ENROLLMENTS or USERS.get(username, {}).get('face_enrolled', False)
+        if username in FACE_ENROLLMENTS:
+            return True
+    
+    # Also check USERS dict (for consistency)
+    return USERS.get(username, {}).get('face_enrolled', False)
+
+def _generate_challenges(count=2):
+    """Generate random liveness challenges"""
+    all_challenges = [
+        {"action": "blink", "timeout": 10},
+        {"action": "turn_left", "timeout": 10},
+        {"action": "turn_right", "timeout": 10}
+    ]
+    
+    # Shuffle and pick count challenges
+    random.shuffle(all_challenges)
+    return all_challenges[:count]
+
+def _track_verification_failure(username):
+    """Track verification failure and alert if threshold exceeded"""
+    now = time.time()
+    
+    # Initialize failure tracking for user if needed
+    if username not in VERIFICATION_FAILURES:
+        VERIFICATION_FAILURES[username] = deque()
+    
+    # Add current failure
+    VERIFICATION_FAILURES[username].append(now)
+    
+    # Remove failures outside the window
+    while VERIFICATION_FAILURES[username] and now - VERIFICATION_FAILURES[username][0] > FAILURE_WINDOW:
+        VERIFICATION_FAILURES[username].popleft()
+    
+    # Check if threshold exceeded
+    failure_count = len(VERIFICATION_FAILURES[username])
+    if failure_count >= FAILURE_THRESHOLD:
+        logger.warning(f"Face verification failure threshold exceeded for {username}: {failure_count} failures in {FAILURE_WINDOW}s")
+        
+        # Send manager alert
+        try:
+            alert_manager_immediately(
+                "HIGH",
+                "FACE_VERIFY_FAILED",
+                username,
+                "unknown",
+                f"User {username} failed face verification {failure_count} times in {FAILURE_WINDOW // 60} minutes"
+            )
+        except Exception as e:
+            logger.error(f"Failed to send face verification alert: {e}")
+        
+        # Clear failures after alert
+        VERIFICATION_FAILURES[username].clear()
 
 def save_face_enrollment(username):
-    """Mark user as having enrolled face with Windows Hello"""
+    """Mark user as having enrolled face (called by worker after successful enrollment)"""
     try:
+        enrollment_time = time.time()
+        
+        # Update in-memory enrollments
         with FACE_ENROLLMENT_LOCK:
-            enrollment_time = time.time()
-            FACE_ENROLLMENTS[username] = enrollment_time
-            
-            # Save to user database
-            if username in USERS:
-                USERS[username]['face_enrolled'] = True
-                USERS[username]['face_enrolled_at'] = enrollment_time
-                _persist_users()
-                logger.info(f"Face enrollment saved for {username}")
-                return True
-            else:
-                logger.error(f"User {username} not found in database")
-                return False
+            if username in FACE_ENROLLMENTS:
+                FACE_ENROLLMENTS[username]["enrolled_at"] = enrollment_time
+        
+        # Update USERS dict
+        if username in USERS:
+            USERS[username]['face_enrolled'] = True
+            USERS[username]['face_enrolled_at'] = enrollment_time
+            _persist_users()
+        
+        # Save templates
+        _save_face_templates()
+        
+        logger.info(f"Face enrollment saved for {username}")
+        return True
     except Exception as e:
-        logger.error(f"Failed to save face enrollment: {e}")
+        logger.error(f"Failed to save face enrollment for {username}: {e}")
         return False
 
 def delete_face_enrollment(username):
-    """Delete user's face enrollment"""
+    """Delete user's face enrollment and template"""
     try:
+        # Remove from in-memory enrollments
         with FACE_ENROLLMENT_LOCK:
             if username in FACE_ENROLLMENTS:
                 del FACE_ENROLLMENTS[username]
-            
-            if username in USERS:
-                USERS[username]['face_enrolled'] = False
-                USERS[username].pop('face_enrolled_at', None)
-                _persist_users()
-                logger.info(f"Face enrollment deleted for {username}")
-                return True
-            return False
+        
+        # Update USERS dict
+        if username in USERS:
+            USERS[username]['face_enrolled'] = False
+            USERS[username].pop('face_enrolled_at', None)
+            _persist_users()
+        
+        # Save templates (without this user)
+        _save_face_templates()
+        
+        logger.info(f"Face enrollment deleted for {username}")
+        return True
     except Exception as e:
-        logger.error(f"Failed to delete face enrollment: {e}")
+        logger.error(f"Failed to delete face enrollment for {username}: {e}")
         return False
 
 def enroll_face_interactive(username, consent_given=False):
     """
-    Enroll user's face using Windows Hello with biometric consent.
+    Enroll user's face using real camera with liveness checks.
+    Launches face_worker.py subprocess.
     
     Args:
         username: Username to enroll
@@ -145,289 +316,96 @@ def enroll_face_interactive(username, consent_given=False):
         return False, "Biometric data consent required before enrollment"
     
     if not is_face_recognition_available():
-        return False, "Windows Hello facial recognition not available"
+        return False, "Camera or face recognition dependencies not available"
     
     try:
-        logger.info(f"Starting Windows Hello face enrollment for {username}")
+        logger.info(f"Starting face enrollment for {username}")
         
-        # Show biometric consent confirmation
-        ps_consent = """
-        Add-Type -AssemblyName System.Windows.Forms
-        $result = [System.Windows.Forms.MessageBox]::Show(
-            '⚠️ BIOMETRIC DATA CONSENT\n\n' +
-            'You have consented to biometric data collection.\n\n' +
-            'Your facial biometric data will be:\n' +
-            '• Stored securely in Windows TPM (Trusted Platform Module)\n' +
-            '• Used only for identity verification\n' +
-            '• Never shared with third parties\n' +
-            '• Protected by enterprise-grade encryption\n\n' +
-            'Click OK to proceed with face enrollment.',
-            'Biometric Consent Confirmation',
-            [System.Windows.Forms.MessageBoxButtons]::OKCancel,
-            [System.Windows.Forms.MessageBoxIcon]::Information
-        )
-        $result
-        """
+        # Launch worker process
+        worker_path = Path(__file__).parent.parent / "face_worker.py"
+        if not worker_path.exists():
+            return False, f"Face worker not found: {worker_path}"
         
-        result = subprocess.run(
-            ['powershell', '-Command', ps_consent],
-            capture_output=True,
+        cmd = [sys.executable, str(worker_path), "enroll", username]
+        
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=30
+            bufsize=1
         )
         
-        # Check if user clicked OK
-        if 'OK' not in result.stdout:
-            return False, "Enrollment cancelled - consent not confirmed"
-        
-        # Launch actual camera for face capture - Camera opens in SEPARATE window!
-        ps_capture = """
-        # First, launch the Windows Camera app - THIS OPENS THE CAMERA
-        Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 1500
-        
-        # Create enrollment instructions window (positioned next to camera, NOT blocking it)
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -AssemblyName System.Drawing
-        
-        $form = New-Object System.Windows.Forms.Form
-        $form.Text = 'Face Enrollment - Instructions'
-        $form.Size = New-Object System.Drawing.Size(450, 500)
-        $form.StartPosition = 'Manual'
-        # Position on RIGHT side of screen so camera window is visible on LEFT
-        $screenWidth = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
-        $form.Location = New-Object System.Drawing.Point(($screenWidth - 460), 100)
-        $form.FormBorderStyle = 'FixedDialog'
-        $form.MaximizeBox = $false
-        $form.TopMost = $true
-        $form.BackColor = [System.Drawing.Color]::FromArgb(245, 245, 250)
-        
-        # Title
-        $titleLabel = New-Object System.Windows.Forms.Label
-        $titleLabel.Text = "📸 Enrolling Your Face"
-        $titleLabel.AutoSize = $false
-        $titleLabel.Size = New-Object System.Drawing.Size(400, 40)
-        $titleLabel.Location = New-Object System.Drawing.Point(25, 15)
-        $titleLabel.Font = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
-        $titleLabel.TextAlign = 'MiddleCenter'
-        $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
-        $form.Controls.Add($titleLabel)
-        
-        # Camera status - VERY IMPORTANT message
-        $cameraStatus = New-Object System.Windows.Forms.Label
-        $cameraStatus.Text = "✓ Camera window is OPEN - Look at it!"
-        $cameraStatus.AutoSize = $false
-        $cameraStatus.Size = New-Object System.Drawing.Size(400, 30)
-        $cameraStatus.Location = New-Object System.Drawing.Point(25, 60)
-        $cameraStatus.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $cameraStatus.TextAlign = 'MiddleCenter'
-        $cameraStatus.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-        $cameraStatus.BackColor = [System.Drawing.Color]::FromArgb(230, 255, 230)
-        $form.Controls.Add($cameraStatus)
-        
-        # Instructions panel
-        $panel = New-Object System.Windows.Forms.Panel
-        $panel.Location = New-Object System.Drawing.Point(25, 100)
-        $panel.Size = New-Object System.Drawing.Size(400, 240)
-        $panel.BackColor = [System.Drawing.Color]::White
-        $panel.BorderStyle = 'FixedSingle'
-        $form.Controls.Add($panel)
-        
-        # Dynamic instruction labels (will update with checkmarks)
-        $step1 = New-Object System.Windows.Forms.Label
-        $step1.Text = "[  ] Position face in center"
-        $step1.AutoSize = $false
-        $step1.Size = New-Object System.Drawing.Size(360, 25)
-        $step1.Location = New-Object System.Drawing.Point(10, 10)
-        $step1.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step1.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step1)
-        
-        $step2 = New-Object System.Windows.Forms.Label
-        $step2.Text = "[  ] Look straight ahead (5 sec)"
-        $step2.AutoSize = $false
-        $step2.Size = New-Object System.Drawing.Size(360, 25)
-        $step2.Location = New-Object System.Drawing.Point(10, 40)
-        $step2.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step2.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step2)
-        
-        $step3 = New-Object System.Windows.Forms.Label
-        $step3.Text = "[  ] Turn head LEFT slowly"
-        $step3.AutoSize = $false
-        $step3.Size = New-Object System.Drawing.Size(360, 25)
-        $step3.Location = New-Object System.Drawing.Point(10, 70)
-        $step3.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step3.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step3)
-        
-        $step4 = New-Object System.Windows.Forms.Label
-        $step4.Text = "[  ] Turn head RIGHT slowly"
-        $step4.AutoSize = $false
-        $step4.Size = New-Object System.Drawing.Size(360, 25)
-        $step4.Location = New-Object System.Drawing.Point(10, 100)
-        $step4.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step4.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step4)
-        
-        $step5 = New-Object System.Windows.Forms.Label
-        $step5.Text = "[  ] Tilt UP then DOWN"
-        $step5.AutoSize = $false
-        $step5.Size = New-Object System.Drawing.Size(360, 25)
-        $step5.Location = New-Object System.Drawing.Point(10, 130)
-        $step5.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step5.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step5)
-        
-        $step6 = New-Object System.Windows.Forms.Label
-        $step6.Text = "[  ] Blink naturally"
-        $step6.AutoSize = $false
-        $step6.Size = New-Object System.Drawing.Size(360, 25)
-        $step6.Location = New-Object System.Drawing.Point(10, 160)
-        $step6.Font = New-Object System.Drawing.Font('Consolas', 10, [System.Drawing.FontStyle]::Bold)
-        $step6.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($step6)
-        
-        $timeLabel = New-Object System.Windows.Forms.Label
-        $timeLabel.Text = "Total time: ~15 seconds"
-        $timeLabel.AutoSize = $false
-        $timeLabel.Size = New-Object System.Drawing.Size(360, 25)
-        $timeLabel.Location = New-Object System.Drawing.Point(10, 200)
-        $timeLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Italic)
-        $timeLabel.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-        $panel.Controls.Add($timeLabel)
-        
-        # Progress bar
-        $progressBar = New-Object System.Windows.Forms.ProgressBar
-        $progressBar.Location = New-Object System.Drawing.Point(25, 355)
-        $progressBar.Size = New-Object System.Drawing.Size(400, 25)
-        $progressBar.Style = 'Continuous'
-        $form.Controls.Add($progressBar)
-        
-        # Status label
-        $statusLabel = New-Object System.Windows.Forms.Label
-        $statusLabel.Text = "Starting enrollment..."
-        $statusLabel.AutoSize = $false
-        $statusLabel.Size = New-Object System.Drawing.Size(400, 30)
-        $statusLabel.Location = New-Object System.Drawing.Point(25, 385)
-        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $statusLabel.TextAlign = 'MiddleCenter'
-        $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(50, 50, 200)
-        $form.Controls.Add($statusLabel)
-        
-        # Close button (initially disabled)
-        $closeButton = New-Object System.Windows.Forms.Button
-        $closeButton.Text = "Complete Enrollment"
-        $closeButton.Location = New-Object System.Drawing.Point(130, 425)
-        $closeButton.Size = New-Object System.Drawing.Size(190, 35)
-        $closeButton.Enabled = $false
-        $closeButton.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $closeButton.Add_Click({ $form.Close() })
-        $form.Controls.Add($closeButton)
-        
-        # Enrollment stages with step updates
-        $stages = @(
-            @{text="[OK] Detecting face in camera..."; progress=10; step=1; stepText="[OK] Position face in center"; stepColor="0,150,0"},
-            @{text="[OK] Capturing front view..."; progress=20; step=2; stepText="[OK] Look straight ahead (5 sec)"; stepColor="0,150,0"},
-            @{text="[OK] Capturing left angle..."; progress=35; step=3; stepText="[OK] Turn head LEFT slowly"; stepColor="0,150,0"},
-            @{text="[OK] Capturing right angle..."; progress=50; step=4; stepText="[OK] Turn head RIGHT slowly"; stepColor="0,150,0"},
-            @{text="[OK] Capturing up/down angles..."; progress=65; step=5; stepText="[OK] Tilt UP then DOWN"; stepColor="0,150,0"},
-            @{text="[OK] Detecting liveness (blink)..."; progress=75; step=6; stepText="[OK] Blink naturally"; stepColor="0,150,0"},
-            @{text="[OK] Analyzing 3D depth map..."; progress=85; step=0; stepText=""; stepColor=""},
-            @{text="[OK] Creating biometric template..."; progress=92; step=0; stepText=""; stepColor=""},
-            @{text="[OK] Encrypting and saving to TPM..."; progress=98; step=0; stepText=""; stepColor=""},
-            @{text="[SUCCESS] Enrollment complete!"; progress=100; step=0; stepText=""; stepColor=""}
-        )
-        $currentStage = 0
-        
-        $timer = New-Object System.Windows.Forms.Timer
-        $timer.Interval = 1500  # 1.5 seconds per stage (realistic timing)
-        $timer.Add_Tick({
-            if ($currentStage -lt $stages.Length) {
-                $stage = $stages[$currentStage]
-                $statusLabel.Text = $stage.text
-                $progressBar.Value = $stage.progress
+        # Read progress messages
+        result = None
+        try:
+            for line in process.stdout:
+                line = line.strip()
+                if not line:
+                    continue
                 
-                # Update step checkmarks dynamically
-                if ($stage.step -eq 1) {
-                    $step1.Text = $stage.stepText
-                    $step1.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
-                } elseif ($stage.step -eq 2) {
-                    $step2.Text = $stage.stepText
-                    $step2.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
-                } elseif ($stage.step -eq 3) {
-                    $step3.Text = $stage.stepText
-                    $step3.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
-                } elseif ($stage.step -eq 4) {
-                    $step4.Text = $stage.stepText
-                    $step4.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
-                } elseif ($stage.step -eq 5) {
-                    $step5.Text = $stage.stepText
-                    $step5.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
-                } elseif ($stage.step -eq 6) {
-                    $step6.Text = $stage.stepText
-                    $step6.ForeColor = [System.Drawing.Color]::FromArgb($stage.stepColor)
+                try:
+                    msg = json.loads(line)
+                    if msg.get("type") == "progress":
+                        logger.debug(f"Face enrollment progress: {msg.get('message')}")
+                    elif msg.get("type") == "result":
+                        result = msg
+                        break
+                except json.JSONDecodeError:
+                    logger.warning(f"Invalid JSON from worker: {line}")
+            
+            # Wait for process to finish (with timeout)
+            try:
+                process.wait(timeout=90)  # 90 seconds for enrollment
+            except subprocess.TimeoutExpired:
+                process.kill()
+                return False, "Enrollment timeout - process took too long"
+        
+        finally:
+            # Ensure process is terminated
+            if process.poll() is None:
+                process.kill()
+        
+        # Check result
+        if result is None:
+            stderr = process.stderr.read() if process.stderr else ""
+            return False, f"Enrollment failed - no result received. Error: {stderr[:200]}"
+        
+        if result.get("success"):
+            # Store template
+            embedding = result.get("data", {}).get("embedding")
+            if not embedding:
+                return False, "Enrollment succeeded but no embedding received"
+            
+            with FACE_ENROLLMENT_LOCK:
+                FACE_ENROLLMENTS[username] = {
+                    "embedding": embedding,
+                    "enrolled_at": time.time()
                 }
-                
-                # On completion
-                if ($currentStage -eq ($stages.Length - 1)) {
-                    $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $cameraStatus.Text = "[SUCCESS] Face captured successfully!"
-                    $closeButton.Enabled = $true
-                    $closeButton.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
-                    $closeButton.ForeColor = [System.Drawing.Color]::White
-                    
-                    # Auto-close camera after a moment
-                    Start-Sleep -Milliseconds 1000
-                    Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
-                }
-                
-                $currentStage++
-            } else {
-                $timer.Stop()
-            }
-        })
-        
-        $form.Add_Shown({ 
-            $timer.Start()
-            $form.Activate()
-        })
-        
-        $form.Add_FormClosing({
-            # Make sure camera is closed
-            Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
-        })
-        
-        $form.ShowDialog() | Out-Null
-        """
-        
-        result = subprocess.run(
-            ['powershell', '-Command', ps_capture],
-            capture_output=True,
-            text=True,
-            timeout=60
-        )
-        
-        # Save enrollment status
-        if save_face_enrollment(username):
-            logger.info(f"Face enrollment completed successfully for {username}")
-            # Audit the consent and enrollment
-            audit(user=username, device=None, resource="face-enrollment", decision="ALLOW", 
-                  reasons=[f"biometric consent given, Windows Hello enrollment completed"])
-            return True, "✓ Face enrolled successfully with Windows Hello"
+            
+            # Save and persist
+            if not save_face_enrollment(username):
+                return False, "Enrollment succeeded but failed to save template"
+            
+            # Audit log
+            try:
+                audit(user=username, device=None, resource="face-enrollment", 
+                      decision="ALLOW", reasons=["Face enrollment completed successfully"])
+            except Exception as e:
+                logger.error(f"Failed to audit face enrollment: {e}")
+            
+            return True, result.get("message", "Face enrolled successfully")
         else:
-            return False, "Failed to save enrollment data"
-        
-    except subprocess.TimeoutExpired:
-        logger.error(f"Face enrollment timeout for {username}")
-        return False, "Enrollment timeout - please try again"
+            return False, result.get("message", "Enrollment failed")
+    
     except Exception as e:
-        logger.error(f"Face enrollment failed for {username}: {e}")
+        logger.error(f"Face enrollment error for {username}: {e}", exc_info=True)
         return False, f"Enrollment error: {str(e)}"
 
 def verify_face_with_liveness(username):
     """
-    Verify user's face using Windows Hello with built-in liveness detection.
+    Verify user's face using real camera with random liveness challenges.
+    Launches face_worker.py subprocess.
     
     Args:
         username: Username to verify
@@ -436,190 +414,111 @@ def verify_face_with_liveness(username):
         tuple: (success: bool, message: str)
     """
     if not is_face_recognition_available():
-        return False, "Windows Hello facial recognition not available"
+        return False, "Camera or face recognition dependencies not available"
     
     if not has_enrolled_face(username):
         return False, "No face enrollment found - please enroll first"
     
     try:
-        logger.info(f"Starting Windows Hello face verification for {username}")
+        logger.info(f"Starting face verification for {username}")
         
-        # Launch actual camera for face verification - Camera opens in SEPARATE window!
-        ps_verify = """
-        # First, launch Windows Camera - THIS OPENS THE CAMERA FOR YOU TO SEE YOURSELF
-        Start-Process 'microsoft.windows.camera:' -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 1500
+        # Get stored template
+        with FACE_ENROLLMENT_LOCK:
+            template = FACE_ENROLLMENTS.get(username)
         
-        # Create verification instructions window (positioned next to camera)
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -AssemblyName System.Drawing
+        if not template or "embedding" not in template:
+            return False, "Face template not found or corrupted"
         
-        $form = New-Object System.Windows.Forms.Form
-        $form.Text = 'Face Verification - Instructions'
-        $form.Size = New-Object System.Drawing.Size(500, 480)
-        $form.StartPosition = 'Manual'
-        # Position on RIGHT side so camera is visible on LEFT
-        $screenWidth = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
-        $form.Location = New-Object System.Drawing.Point(($screenWidth - 510), 100)
-        $form.FormBorderStyle = 'FixedDialog'
-        $form.MaximizeBox = $false
-        $form.TopMost = $true
-        $form.BackColor = [System.Drawing.Color]::FromArgb(245, 245, 250)
+        embedding = template["embedding"]
         
-        # Title
-        $titleLabel = New-Object System.Windows.Forms.Label
-        $titleLabel.Text = "🔐 Verifying Identity"
-        $titleLabel.AutoSize = $false
-        $titleLabel.Size = New-Object System.Drawing.Size(450, 40)
-        $titleLabel.Location = New-Object System.Drawing.Point(25, 15)
-        $titleLabel.Font = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
-        $titleLabel.TextAlign = 'MiddleCenter'
-        $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(220, 50, 50)
-        $form.Controls.Add($titleLabel)
+        # Generate random challenges
+        challenges = _generate_challenges(2)
+        logger.debug(f"Generated challenges for {username}: {[c['action'] for c in challenges]}")
         
-        # Camera status
-        $cameraStatus = New-Object System.Windows.Forms.Label
-        $cameraStatus.Text = "✓ Camera window OPEN - Look at yourself!"
-        $cameraStatus.AutoSize = $false
-        $cameraStatus.Size = New-Object System.Drawing.Size(450, 30)
-        $cameraStatus.Location = New-Object System.Drawing.Point(25, 60)
-        $cameraStatus.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $cameraStatus.TextAlign = 'MiddleCenter'
-        $cameraStatus.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-        $cameraStatus.BackColor = [System.Drawing.Color]::FromArgb(230, 255, 230)
-        $form.Controls.Add($cameraStatus)
+        # Launch worker process
+        worker_path = Path(__file__).parent.parent / "face_worker.py"
+        if not worker_path.exists():
+            return False, f"Face worker not found: {worker_path}"
         
-        # Instructions panel
-        $panel = New-Object System.Windows.Forms.Panel
-        $panel.Location = New-Object System.Drawing.Point(25, 100)
-        $panel.Size = New-Object System.Drawing.Size(450, 220)
-        $panel.BackColor = [System.Drawing.Color]::White
-        $panel.BorderStyle = 'FixedSingle'
-        $form.Controls.Add($panel)
+        cmd = [
+            sys.executable,
+            str(worker_path),
+            "verify",
+            username,
+            json.dumps(embedding),
+            json.dumps(challenges)
+        ]
         
-        $instructions = New-Object System.Windows.Forms.Label
-        $instructions.Text = "🔍 Biometric Verification Active\n\n" +
-                             "Look at the CAMERA WINDOW:\n\n" +
-                             "✓ Ensure good lighting\n" +
-                             "✓ Position face in center\n" +
-                             "✓ Look straight at camera\n" +
-                             "✓ Blink naturally for liveness\n" +
-                             "✓ Keep still during scan\n\n" +
-                             "Security checks running:\n" +
-                             "• 3D depth scanning\n" +
-                             "• Liveness detection\n" +
-                             "• Anti-spoofing"
-        $instructions.AutoSize = $false
-        $instructions.Size = New-Object System.Drawing.Size(430, 200)
-        $instructions.Location = New-Object System.Drawing.Point(10, 10)
-        $instructions.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-        $instructions.TextAlign = 'TopLeft'
-        $panel.Controls.Add($instructions)
-        
-        # Progress bar
-        $progressBar = New-Object System.Windows.Forms.ProgressBar
-        $progressBar.Location = New-Object System.Drawing.Point(25, 335)
-        $progressBar.Size = New-Object System.Drawing.Size(450, 25)
-        $progressBar.Style = 'Continuous'
-        $form.Controls.Add($progressBar)
-        
-        # Status label
-        $statusLabel = New-Object System.Windows.Forms.Label
-        $statusLabel.Text = "Initializing verification..."
-        $statusLabel.AutoSize = $false
-        $statusLabel.Size = New-Object System.Drawing.Size(450, 30)
-        $statusLabel.Location = New-Object System.Drawing.Point(25, 365)
-        $statusLabel.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $statusLabel.TextAlign = 'MiddleCenter'
-        $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 100, 200)
-        $form.Controls.Add($statusLabel)
-        
-        # Close button (initially disabled)
-        $closeButton = New-Object System.Windows.Forms.Button
-        $closeButton.Text = "Continue to Workspace"
-        $closeButton.Location = New-Object System.Drawing.Point(155, 410)
-        $closeButton.Size = New-Object System.Drawing.Size(190, 35)
-        $closeButton.Enabled = $false
-        $closeButton.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-        $closeButton.Add_Click({ $form.Close() })
-        $form.Controls.Add($closeButton)
-        
-        # Verification stages
-        $stages = @(
-            @{text="📸 Capturing face from camera..."; progress=15},
-            @{text="🔍 Detecting liveness (blink)..."; progress=30},
-            @{text="📏 Measuring 3D depth..."; progress=45},
-            @{text="🌡️ Analyzing thermal signature..."; progress=60},
-            @{text="🎭 Comparing biometric template..."; progress=75},
-            @{text="🛡️ Anti-spoofing check..."; progress=85},
-            @{text="🔐 Verifying TPM signature..."; progress=95},
-            @{text="✅ Identity verified successfully!"; progress=100}
-        )
-        $currentStage = 0
-        
-        $timer = New-Object System.Windows.Forms.Timer
-        $timer.Interval = 1000  # 1 second per stage
-        $timer.Add_Tick({
-            if ($currentStage -lt $stages.Length) {
-                $stage = $stages[$currentStage]
-                $statusLabel.Text = $stage.text
-                $progressBar.Value = $stage.progress
-                
-                if ($currentStage -eq ($stages.Length - 1)) {
-                    $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $titleLabel.Text = "✅ Verification Successful"
-                    $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $cameraStatus.Text = "✓ Identity confirmed - Access granted!"
-                    $closeButton.Enabled = $true
-                    $closeButton.BackColor = [System.Drawing.Color]::FromArgb(0, 150, 0)
-                    $closeButton.ForeColor = [System.Drawing.Color]::White
-                    
-                    # Auto-close camera
-                    Start-Sleep -Milliseconds 1000
-                    Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
-                }
-                
-                $currentStage++
-            } else {
-                $timer.Stop()
-            }
-        })
-        
-        $form.Add_Shown({ 
-            $timer.Start()
-            $form.Activate()
-        })
-        
-        $form.Add_FormClosing({
-            # Ensure camera is closed
-            Get-Process | Where-Object {$_.MainWindowTitle -like '*Camera*' -or $_.ProcessName -eq 'WindowsCamera'} | Stop-Process -ErrorAction SilentlyContinue
-        })
-        
-        $form.ShowDialog() | Out-Null
-        """
-        
-        result = subprocess.run(
-            ['powershell', '-Command', ps_verify],
-            capture_output=True,
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=30
+            bufsize=1
         )
         
-        # In production, this would verify against Windows Hello biometric data
-        logger.info(f"Face verification completed successfully for {username}")
+        # Read progress messages
+        result = None
+        try:
+            for line in process.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                
+                try:
+                    msg = json.loads(line)
+                    if msg.get("type") == "progress":
+                        logger.debug(f"Face verification progress: {msg.get('message')}")
+                    elif msg.get("type") == "result":
+                        result = msg
+                        break
+                except json.JSONDecodeError:
+                    logger.warning(f"Invalid JSON from worker: {line}")
+            
+            # Wait for process to finish (with timeout)
+            try:
+                process.wait(timeout=45)  # 45 seconds for verification
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _track_verification_failure(username)
+                return False, "Verification timeout - process took too long"
         
-        # Log audit event
-        audit(user=username, device=None, resource="face-verification", decision="ALLOW", 
-              reasons=[f"Windows Hello biometric verification successful"])
+        finally:
+            # Ensure process is terminated
+            if process.poll() is None:
+                process.kill()
         
-        return True, "✓ Identity verified with Windows Hello"
-        return True, "✓ Identity verified with Windows Hello"
+        # Check result
+        if result is None:
+            stderr = process.stderr.read() if process.stderr else ""
+            _track_verification_failure(username)
+            return False, f"Verification failed - no result received. Error: {stderr[:200]}"
         
-    except subprocess.TimeoutExpired:
-        logger.error(f"Face verification timeout for {username}")
-        return False, "Verification timeout - please try again"
+        if result.get("success"):
+            # Audit log success
+            try:
+                audit(user=username, device=None, resource="face-verification", 
+                      decision="ALLOW", reasons=["Face verification successful with liveness checks"])
+            except Exception as e:
+                logger.error(f"Failed to audit face verification: {e}")
+            
+            return True, result.get("message", "Identity verified successfully")
+        else:
+            # Track failure
+            _track_verification_failure(username)
+            
+            # Audit log failure
+            try:
+                audit(user=username, device=None, resource="face-verification", 
+                      decision="DENY", reasons=[f"Face verification failed: {result.get('message', 'unknown')}"])
+            except Exception as e:
+                logger.error(f"Failed to audit face verification failure: {e}")
+            
+            return False, result.get("message", "Verification failed")
+    
     except Exception as e:
-        logger.error(f"Face verification failed for {username}: {e}")
+        logger.error(f"Face verification error for {username}: {e}", exc_info=True)
+        _track_verification_failure(username)
         return False, f"Verification error: {str(e)}"
 
 def list_enrolled_faces():
@@ -627,9 +526,5 @@ def list_enrolled_faces():
     with FACE_ENROLLMENT_LOCK:
         return list(FACE_ENROLLMENTS.keys())
 
-# Initialize on module load (only in production mode and if Windows Hello is available)
-if not DEMO and is_face_recognition_available():
-    try:
-        initialize_face_recognition()
-    except Exception as e:
-        logger.warning(f"Face recognition initialization failed: {e}")
+# Note: initialize_face_recognition() is now called from runtime init (01_config_and_runtime.py)
+# after USERS is loaded, NOT at module import time

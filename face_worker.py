@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""
+Face recognition worker process - runs separately from main GUI
+Communicates via JSON lines on stdout
+"""
+import sys
+import json
+import time
+import numpy as np
+import cv2
+import mediapipe as mp
+from pathlib import Path
+
+# Configuration
+SIMILARITY_THRESHOLD = 0.363  # SFace recommended threshold
+EYE_AR_THRESHOLD = 0.21  # Eye aspect ratio for blink detection
+HEAD_YAW_THRESHOLD = 20  # Degrees for head turn detection
+HEAD_PITCH_THRESHOLD = 15  # Degrees for head tilt detection
+MIN_FACE_SIZE = 100  # Minimum face size in pixels
+ENROLLMENT_FRAMES_PER_POSE = 5  # Frames to capture per pose
+VERIFICATION_MATCH_FRAMES = 3  # Must match this many frames at start and end
+
+def log_progress(stage, message, progress=0):
+    """Send progress update to parent process"""
+    print(json.dumps({"type": "progress", "stage": stage, "message": message, "progress": progress}), flush=True)
+
+def log_result(success, message, data=None):
+    """Send final result to parent process"""
+    result = {"type": "result", "success": success, "message": message}
+    if data:
+        result["data"] = data
+    print(json.dumps(result), flush=True)
+
+def calculate_eye_aspect_ratio(landmarks, eye_indices):
+    """
+    Calculate eye aspect ratio for blink detection
+    EAR = (||p2-p6|| + ||p3-p5||) / (2 * ||p1-p4||)
+    """
+    p1, p2, p3, p4, p5, p6 = [landmarks[i] for i in eye_indices]
+    
+    # Vertical distances
+    v1 = np.linalg.norm(np.array(p2) - np.array(p6))
+    v2 = np.linalg.norm(np.array(p3) - np.array(p5))
+    
+    # Horizontal distance
+    h = np.linalg.norm(np.array(p1) - np.array(p4))
+    
+    if h == 0:
+        return 0.3  # Default non-blink value
+    
+    ear = (v1 + v2) / (2.0 * h)
+    return ear
+
+def estimate_head_pose(landmarks, image_shape):
+    """Estimate head yaw and pitch from face landmarks"""
+    # Use key landmark points for pose estimation
+    # Nose tip, chin, left eye outer, right eye outer, left mouth, right mouth
+    image_points = np.array([
+        landmarks[1],    # Nose tip
+        landmarks[152],  # Chin
+        landmarks[33],   # Left eye outer corner
+        landmarks[263],  # Right eye outer corner
+        landmarks[61],   # Left mouth corner
+        landmarks[291]   # Right mouth corner
+    ], dtype=np.float32)
+    
+    # 3D model points (generic face model)
+    model_points = np.array([
+        (0.0, 0.0, 0.0),          # Nose tip
+        (0.0, -330.0, -65.0),     # Chin
+        (-225.0, 170.0, -135.0),  # Left eye outer corner
+        (225.0, 170.0, -135.0),   # Right eye outer corner
+        (-150.0, -150.0, -125.0), # Left mouth corner
+        (150.0, -150.0, -125.0)   # Right mouth corner
+    ], dtype=np.float32)
+    
+    # Camera internals
+    h, w = image_shape[:2]
+    focal_length = w
+    center = (w / 2, h / 2)
+    camera_matrix = np.array([
+        [focal_length, 0, center[0]],
+        [0, focal_length, center[1]],
+        [0, 0, 1]
+    ], dtype=np.float32)
+    
+    dist_coeffs = np.zeros((4, 1))  # Assuming no lens distortion
+    
+    # Solve PnP
+    success, rotation_vec, translation_vec = cv2.solvePnP(
+        model_points, image_points, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE
+    )
+    
+    if not success:
+        return 0, 0
+    
+    # Convert rotation vector to rotation matrix
+    rotation_mat, _ = cv2.Rodrigues(rotation_vec)
+    
+    # Extract Euler angles
+    # yaw (left/right), pitch (up/down), roll (tilt)
+    sy = np.sqrt(rotation_mat[0, 0] * rotation_mat[0, 0] + rotation_mat[1, 0] * rotation_mat[1, 0])
+    
+    singular = sy < 1e-6
+    
+    if not singular:
+        yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
+        pitch = np.arctan2(-rotation_mat[2, 0], sy)
+    else:
+        yaw = np.arctan2(-rotation_mat[1, 2], rotation_mat[1, 1])
+        pitch = np.arctan2(-rotation_mat[2, 0], sy)
+    
+    # Convert to degrees
+    yaw = np.degrees(yaw)
+    pitch = np.degrees(pitch)
+    
+    return yaw, pitch
+
+def detect_blink(landmarks, left_eye_indices, right_eye_indices):
+    """Detect if eyes are blinking"""
+    left_ear = calculate_eye_aspect_ratio(landmarks, left_eye_indices)
+    right_ear = calculate_eye_aspect_ratio(landmarks, right_eye_indices)
+    avg_ear = (left_ear + right_ear) / 2.0
+    return avg_ear < EYE_AR_THRESHOLD
+
+def load_face_detector():
+    """Load YuNet face detector"""
+    model_path = Path(__file__).parent / "models" / "face_detection_yunet_2023mar.onnx"
+    if not model_path.exists():
+        raise RuntimeError(f"Face detection model not found: {model_path}")
+    
+    detector = cv2.FaceDetectorYN.create(
+        str(model_path),
+        "",
+        (320, 320),
+        0.9,  # Score threshold
+        0.3,  # NMS threshold
+        5000  # Top K
+    )
+    return detector
+
+def load_face_recognizer():
+    """Load SFace face recognizer"""
+    model_path = Path(__file__).parent / "models" / "face_recognition_sface_2021dec.onnx"
+    if not model_path.exists():
+        raise RuntimeError(f"Face recognition model not found: {model_path}")
+    
+    recognizer = cv2.FaceRecognizerSF.create(str(model_path), "")
+    return recognizer
+
+def find_camera():
+    """Find working camera index"""
+    for index in range(4):
+        cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            cap.release()
+            if ret:
+                return index
+    return None
+
+def compute_embedding(recognizer, face_image):
+    """Compute face embedding using SFace"""
+    # SFace expects 112x112 aligned face
+    aligned_face = cv2.resize(face_image, (112, 112))
+    embedding = recognizer.feature(aligned_face)
+    return embedding
+
+def cosine_similarity(emb1, emb2):
+    """Compute cosine similarity between two embeddings"""
+    return np.dot(emb1, emb2) / (np.linalg.norm(emb1) * np.linalg.norm(emb2))
+
+def enroll_face(username):
+    """Enroll user face with liveness checks"""
+    try:
+        log_progress("init", "Initializing camera and face detection...", 5)
+        
+        # Find camera
+        camera_index = find_camera()
+        if camera_index is None:
+            log_result(False, "No camera found")
+            return
+        
+        # Load models
+        detector = load_face_detector()
+        recognizer = load_face_recognizer()
+        
+        # Initialize MediaPipe Face Mesh for landmarks
+        mp_face_mesh = mp.solutions.face_mesh
+        face_mesh = mp_face_mesh.FaceMesh(
+            max_num_faces=1,
+            refine_landmarks=True,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5
+        )
+        
+        # Eye landmark indices for MediaPipe Face Mesh
+        LEFT_EYE = [33, 160, 158, 133, 153, 144]
+        RIGHT_EYE = [362, 385, 387, 263, 373, 380]
+        
+        # Open camera
+        cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        
+        if not cap.isOpened():
+            log_result(False, "Failed to open camera")
+            return
+        
+        log_progress("ready", "Camera ready. Position your face in the frame.", 10)
+        
+        # Enrollment stages
+        stages = [
+            {"action": "front", "prompt": "Look straight ahead", "yaw_range": (-10, 10), "frames": []},
+            {"action": "left", "prompt": "Turn head LEFT", "yaw_range": (15, 40), "frames": []},
+            {"action": "right", "prompt": "Turn head RIGHT", "yaw_range": (-40, -15), "frames": []},
+            {"action": "blink", "prompt": "Blink naturally", "frames": []}
+        ]
+        
+        current_stage = 0
+        blink_detected = False
+        blink_frames = 0
+        frame_count = 0
+        
+        while current_stage < len(stages):
+            ret, frame = cap.read()
+            if not ret:
+                continue
+            
+            frame_count += 1
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            h, w = frame.shape[:2]
+            
+            # Update detector input size
+            detector.setInputSize((w, h))
+            
+            # Detect face
+            _, faces = detector.detect(frame)
+            
+            stage = stages[current_stage]
+            display_frame = frame.copy()
+            
+            if faces is None or len(faces) == 0:
+                prompt = f"[{current_stage+1}/4] {stage['prompt']} - No face detected"
+                cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+            elif len(faces) > 1:
+                prompt = f"[{current_stage+1}/4] {stage['prompt']} - Multiple faces detected"
+                cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+            else:
+                face = faces[0]
+                x1, y1, w_box, h_box = face[:4].astype(int)
+                
+                # Check face size
+                if w_box < MIN_FACE_SIZE or h_box < MIN_FACE_SIZE:
+                    prompt = f"[{current_stage+1}/4] {stage['prompt']} - Move closer"
+                    cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2)
+                    cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), (0, 165, 255), 2)
+                else:
+                    # Extract face ROI
+                    face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
+                    
+                    # Get landmarks for liveness
+                    results = face_mesh.process(frame_rgb)
+                    
+                    if results.multi_face_landmarks:
+                        face_landmarks = results.multi_face_landmarks[0]
+                        landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
+                        
+                        yaw, pitch = estimate_head_pose(landmarks_2d, frame.shape)
+                        
+                        if stage["action"] == "blink":
+                            # Blink detection
+                            is_blinking = detect_blink(landmarks_2d, LEFT_EYE, RIGHT_EYE)
+                            
+                            if is_blinking:
+                                blink_frames += 1
+                                if blink_frames >= 2 and not blink_detected:
+                                    blink_detected = True
+                            else:
+                                if blink_detected and blink_frames >= 2:
+                                    # Blink complete (closed then opened)
+                                    stage["frames"].append(face_roi)
+                                    log_progress("blink", f"Blink detected! ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE})", 70 + (len(stage['frames']) * 5))
+                                    if len(stage["frames"]) >= ENROLLMENT_FRAMES_PER_POSE:
+                                        current_stage += 1
+                                        log_progress("stage_complete", f"Stage {current_stage}/4 complete", 70 + current_stage * 5)
+                                blink_frames = 0
+                            
+                            prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE})"
+                            color = (0, 255, 0) if is_blinking else (0, 165, 255)
+                        else:
+                            # Head pose detection
+                            yaw_min, yaw_max = stage.get("yaw_range", (-180, 180))
+                            correct_pose = yaw_min <= yaw <= yaw_max
+                            
+                            if correct_pose and frame_count % 3 == 0:  # Capture every 3rd frame when pose is correct
+                                stage["frames"].append(face_roi)
+                                progress = 10 + (current_stage * 20) + (len(stage["frames"]) * 20 // ENROLLMENT_FRAMES_PER_POSE)
+                                log_progress(stage["action"], f"{stage['prompt']}: {len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}", progress)
+                                
+                                if len(stage["frames"]) >= ENROLLMENT_FRAMES_PER_POSE:
+                                    current_stage += 1
+                                    log_progress("stage_complete", f"Stage {current_stage}/4 complete", 10 + current_stage * 20)
+                            
+                            prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Yaw: {yaw:.1f}°"
+                            color = (0, 255, 0) if correct_pose else (0, 165, 255)
+                        
+                        cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                        cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), color, 2)
+                    else:
+                        prompt = f"[{current_stage+1}/4] {stage['prompt']} - Face landmarks not detected"
+                        cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 165, 255), 2)
+                        cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), (0, 165, 255), 2)
+            
+            # Progress bar
+            progress_pct = (current_stage / len(stages)) * 100
+            bar_width = int((w - 40) * progress_pct / 100)
+            cv2.rectangle(display_frame, (20, h - 30), (w - 20, h - 10), (50, 50, 50), -1)
+            cv2.rectangle(display_frame, (20, h - 30), (20 + bar_width, h - 10), (0, 255, 0), -1)
+            
+            cv2.imshow("Face Enrollment", display_frame)
+            
+            key = cv2.waitKey(1) & 0xFF
+            if key == 27:  # ESC to cancel
+                cap.release()
+                cv2.destroyAllWindows()
+                log_result(False, "Enrollment cancelled by user")
+                return
+        
+        cap.release()
+        cv2.destroyAllWindows()
+        
+        # Compute embeddings
+        log_progress("computing", "Computing face embeddings...", 85)
+        
+        all_embeddings = []
+        for stage in stages:
+            if stage["action"] != "blink":  # Skip blink frames for embeddings
+                for face_img in stage["frames"]:
+                    if face_img.size > 0:
+                        embedding = compute_embedding(recognizer, face_img)
+                        all_embeddings.append(embedding)
+        
+        if len(all_embeddings) < 5:
+            log_result(False, "Not enough face samples collected")
+            return
+        
+        # Average embeddings
+        avg_embedding = np.mean(all_embeddings, axis=0).tolist()
+        
+        log_progress("complete", "Enrollment complete!", 100)
+        log_result(True, "Face enrolled successfully", {"embedding": avg_embedding})
+        
+    except Exception as e:
+        log_result(False, f"Enrollment error: {str(e)}")
+
+def verify_face(username, stored_embedding, challenges):
+    """Verify user face with random liveness challenges"""
+    try:
+        log_progress("init", "Initializing camera and face detection...", 5)
+        
+        # Find camera
+        camera_index = find_camera()
+        if camera_index is None:
+            log_result(False, "No camera found")
+            return
+        
+        # Load models
+        detector = load_face_detector()
+        recognizer = load_face_recognizer()
+        
+        # Initialize MediaPipe Face Mesh
+        mp_face_mesh = mp.solutions.face_mesh
+        face_mesh = mp_face_mesh.FaceMesh(
+            max_num_faces=1,
+            refine_landmarks=True,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5
+        )
+        
+        LEFT_EYE = [33, 160, 158, 133, 153, 144]
+        RIGHT_EYE = [362, 385, 387, 263, 373, 380]
+        
+        # Open camera
+        cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        
+        if not cap.isOpened():
+            log_result(False, "Failed to open camera")
+            return
+        
+        log_progress("ready", "Camera ready. Verifying identity...", 10)
+        
+        # Initial identity verification (must match at start)
+        log_progress("verify_start", "Verifying identity (look at camera)...", 15)
+        
+        initial_matches = 0
+        initial_attempts = 0
+        max_initial_attempts = 60  # 60 frames (~2 seconds at 30fps)
+        
+        stored_emb = np.array(stored_embedding)
+        
+        while initial_matches < VERIFICATION_MATCH_FRAMES and initial_attempts < max_initial_attempts:
+            ret, frame = cap.read()
+            if not ret:
+                continue
+            
+            initial_attempts += 1
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            h, w = frame.shape[:2]
+            
+            detector.setInputSize((w, h))
+            _, faces = detector.detect(frame)
+            
+            display_frame = frame.copy()
+            
+            if faces is not None and len(faces) == 1:
+                face = faces[0]
+                x1, y1, w_box, h_box = face[:4].astype(int)
+                
+                if w_box >= MIN_FACE_SIZE and h_box >= MIN_FACE_SIZE:
+                    face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
+                    
+                    if face_roi.size > 0:
+                        embedding = compute_embedding(recognizer, face_roi)
+                        similarity = cosine_similarity(stored_emb, embedding)
+                        
+                        if similarity >= SIMILARITY_THRESHOLD:
+                            initial_matches += 1
+                            color = (0, 255, 0)
+                            status = f"Match {initial_matches}/{VERIFICATION_MATCH_FRAMES}"
+                        else:
+                            color = (0, 0, 255)
+                            status = f"No match (similarity: {similarity:.3f})"
+                        
+                        cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), color, 2)
+                        cv2.putText(display_frame, status, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+            
+            cv2.imshow("Face Verification", display_frame)
+            if cv2.waitKey(1) & 0xFF == 27:
+                cap.release()
+                cv2.destroyAllWindows()
+                log_result(False, "Verification cancelled")
+                return
+        
+        if initial_matches < VERIFICATION_MATCH_FRAMES:
+            cap.release()
+            cv2.destroyAllWindows()
+            log_result(False, "Identity verification failed - face does not match")
+            return
+        
+        log_progress("identity_verified", "Identity verified! Now complete liveness challenges...", 25)
+        
+        # Liveness challenges
+        for idx, challenge in enumerate(challenges):
+            action = challenge["action"]
+            timeout = challenge.get("timeout", 10)
+            
+            if action == "blink":
+                log_progress("challenge_blink", "Challenge: Blink naturally", 30 + idx * 30)
+                
+                blink_detected = False
+                blink_frames = 0
+                start_time = time.time()
+                
+                while not blink_detected and (time.time() - start_time) < timeout:
+                    ret, frame = cap.read()
+                    if not ret:
+                        continue
+                    
+                    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    h, w = frame.shape[:2]
+                    
+                    results = face_mesh.process(frame_rgb)
+                    display_frame = frame.copy()
+                    
+                    if results.multi_face_landmarks:
+                        face_landmarks = results.multi_face_landmarks[0]
+                        landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
+                        
+                        is_blinking = detect_blink(landmarks_2d, LEFT_EYE, RIGHT_EYE)
+                        
+                        if is_blinking:
+                            blink_frames += 1
+                        else:
+                            if blink_frames >= 2:
+                                blink_detected = True
+                            blink_frames = 0
+                        
+                        color = (0, 255, 0) if is_blinking else (255, 255, 255)
+                        cv2.putText(display_frame, f"Challenge: Blink naturally", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    
+                    cv2.imshow("Face Verification", display_frame)
+                    if cv2.waitKey(1) & 0xFF == 27:
+                        cap.release()
+                        cv2.destroyAllWindows()
+                        log_result(False, "Verification cancelled")
+                        return
+                
+                if not blink_detected:
+                    cap.release()
+                    cv2.destroyAllWindows()
+                    log_result(False, "Liveness check failed - blink not detected")
+                    return
+                
+            elif action in ["turn_left", "turn_right"]:
+                direction = "LEFT" if action == "turn_left" else "RIGHT"
+                log_progress(f"challenge_{action}", f"Challenge: Turn head {direction}", 30 + idx * 30)
+                
+                yaw_range = (15, 40) if action == "turn_left" else (-40, -15)
+                challenge_met = False
+                start_time = time.time()
+                
+                while not challenge_met and (time.time() - start_time) < timeout:
+                    ret, frame = cap.read()
+                    if not ret:
+                        continue
+                    
+                    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    h, w = frame.shape[:2]
+                    
+                    results = face_mesh.process(frame_rgb)
+                    display_frame = frame.copy()
+                    
+                    if results.multi_face_landmarks:
+                        face_landmarks = results.multi_face_landmarks[0]
+                        landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
+                        
+                        yaw, _ = estimate_head_pose(landmarks_2d, frame.shape)
+                        
+                        if yaw_range[0] <= yaw <= yaw_range[1]:
+                            challenge_met = True
+                            color = (0, 255, 0)
+                        else:
+                            color = (255, 255, 255)
+                        
+                        cv2.putText(display_frame, f"Challenge: Turn head {direction} (Yaw: {yaw:.1f}°)", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    
+                    cv2.imshow("Face Verification", display_frame)
+                    if cv2.waitKey(1) & 0xFF == 27:
+                        cap.release()
+                        cv2.destroyAllWindows()
+                        log_result(False, "Verification cancelled")
+                        return
+                
+                if not challenge_met:
+                    cap.release()
+                    cv2.destroyAllWindows()
+                    log_result(False, f"Liveness check failed - head turn {direction} not detected")
+                    return
+        
+        # Final identity verification (must still match at end)
+        log_progress("verify_end", "Final identity verification...", 85)
+        
+        final_matches = 0
+        final_attempts = 0
+        
+        while final_matches < VERIFICATION_MATCH_FRAMES and final_attempts < max_initial_attempts:
+            ret, frame = cap.read()
+            if not ret:
+                continue
+            
+            final_attempts += 1
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            h, w = frame.shape[:2]
+            
+            detector.setInputSize((w, h))
+            _, faces = detector.detect(frame)
+            
+            display_frame = frame.copy()
+            
+            if faces is not None and len(faces) == 1:
+                face = faces[0]
+                x1, y1, w_box, h_box = face[:4].astype(int)
+                
+                if w_box >= MIN_FACE_SIZE and h_box >= MIN_FACE_SIZE:
+                    face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
+                    
+                    if face_roi.size > 0:
+                        embedding = compute_embedding(recognizer, face_roi)
+                        similarity = cosine_similarity(stored_emb, embedding)
+                        
+                        if similarity >= SIMILARITY_THRESHOLD:
+                            final_matches += 1
+                            color = (0, 255, 0)
+                            status = f"Final check {final_matches}/{VERIFICATION_MATCH_FRAMES}"
+                        else:
+                            color = (0, 0, 255)
+                            status = f"No match"
+                        
+                        cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), color, 2)
+                        cv2.putText(display_frame, status, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+            
+            cv2.imshow("Face Verification", display_frame)
+            if cv2.waitKey(1) & 0xFF == 27:
+                cap.release()
+                cv2.destroyAllWindows()
+                log_result(False, "Verification cancelled")
+                return
+        
+        cap.release()
+        cv2.destroyAllWindows()
+        
+        if final_matches < VERIFICATION_MATCH_FRAMES:
+            log_result(False, "Identity verification failed - face swapped during verification")
+            return
+        
+        log_progress("complete", "Verification complete!", 100)
+        log_result(True, "Identity verified successfully")
+        
+    except Exception as e:
+        log_result(False, f"Verification error: {str(e)}")
+
+def main():
+    if len(sys.argv) < 2:
+        log_result(False, "Usage: face_worker.py <enroll|verify> <username> [<stored_embedding>] [<challenges>]")
+        return
+    
+    mode = sys.argv[1]
+    username = sys.argv[2]
+    
+    if mode == "enroll":
+        enroll_face(username)
+    elif mode == "verify":
+        if len(sys.argv) < 4:
+            log_result(False, "Missing stored embedding for verification")
+            return
+        
+        stored_embedding = json.loads(sys.argv[3])
+        challenges = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
+        verify_face(username, stored_embedding, challenges)
+    else:
+        log_result(False, f"Unknown mode: {mode}")
+
+if __name__ == "__main__":
+    main()

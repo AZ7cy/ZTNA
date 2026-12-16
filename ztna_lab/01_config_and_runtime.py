@@ -458,3 +458,10 @@ def init_runtime(mode, *, asgi=False):
             start_notification_server()
         except Exception as e:
             logger.warning(f"Failed to start notification server: {e}")
+    
+    # Initialize face recognition (after USERS is loaded)
+    if mode in {"gui"} and not DEMO:
+        try:
+            initialize_face_recognition()
+        except Exception as e:
+            logger.warning(f"Failed to initialize face recognition: {e}")
