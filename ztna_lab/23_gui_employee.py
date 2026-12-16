@@ -483,21 +483,9 @@ class EmployeePortal(PortalWindow):
                                    parent=self)
                 return
         
-        # Production mode: Proceed to facial recognition (if available)
+        # Production mode: Show facial recognition option (always show consent UI)
         if not DEMO:
-            # Check if facial recognition is available
-            if is_face_recognition_available():
-                self._show_facial_recognition()
-            else:
-                # Facial recognition not available - skip to sign-in with warning
-                logger.warning("Facial recognition libraries not installed - skipping face verification")
-                messagebox.showwarning("Facial Recognition Unavailable", 
-                                     "Facial recognition libraries are not installed.\n\n"
-                                     "To enable facial recognition, install:\n"
-                                     "pip install opencv-python dlib face_recognition\n\n"
-                                     "Continuing without facial recognition...",
-                                     parent=self)
-                self._finalize_signin()
+            self._show_facial_recognition()
         else:
             # Demo mode: Skip facial recognition, go straight to sign-in
             self._finalize_signin()
@@ -543,12 +531,34 @@ class EmployeePortal(PortalWindow):
         
         wrap = ttk.Frame(self, padding=(30, 22)); wrap.pack(fill="both", expand=True)
         
+        # Check camera availability
+        camera_available = is_face_recognition_available()
+        
         # Check if user has enrolled face
         try:
             has_face = has_enrolled_face(self._mfa_user)
         except Exception as e:
             logger.error(f"Error checking face enrollment: {e}")
             has_face = False
+        
+        # Show camera warning if not available
+        if not camera_available:
+            warning_frame = ttk.Frame(wrap, relief="solid", borderwidth=2, padding=15)
+            warning_frame.pack(fill="x", pady=(0, 20))
+            
+            ttk.Label(warning_frame, text="[WARNING] Camera Not Detected", 
+                     font=(UI_FONT, 11, "bold"), foreground="#f39c12").pack(anchor="w", pady=(0, 10))
+            
+            warning_text = (
+                "No camera was detected on this system.\n\n"
+                "To use facial recognition:\n"
+                "• Connect a webcam or enable your built-in camera\n"
+                "• Ensure camera drivers are installed\n"
+                "• Check camera permissions in Windows Settings\n\n"
+                "You can skip facial recognition for now and complete enrollment later."
+            )
+            ttk.Label(warning_frame, text=warning_text, 
+                     font=(UI_FONT, 9), wraplength=580, justify="left").pack(anchor="w")
         
         if not has_face:
             # First time: Enrollment
@@ -603,15 +613,24 @@ class EmployeePortal(PortalWindow):
             # Action buttons
             actions = ttk.Frame(wrap); actions.pack(fill="x")
             ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
+            
+            # Skip button (always available, but show warning if skipping)
+            ttk.Button(actions, text="Skip for Now", 
+                      command=lambda: self._skip_facial_recognition_with_warning()).pack(side="left", padx=10)
+            
             self.enroll_btn = ttk.Button(actions, text="Start Enrollment", style="Primary.TButton", 
                       command=self._start_face_enrollment, state="disabled")
             self.enroll_btn.pack(side="right")
             
-            # Enable button only when consent is given
+            # Enable/disable enrollment button based on consent AND camera
             def on_consent_change():
                 if self.v_biometric_consent.get():
-                    self.enroll_btn.configure(state="normal")
-                    self.v_face_status.set("Click 'Start Enrollment' to begin")
+                    if camera_available:
+                        self.enroll_btn.configure(state="normal")
+                        self.v_face_status.set("Click 'Start Enrollment' to begin")
+                    else:
+                        self.enroll_btn.configure(state="disabled")
+                        self.v_face_status.set("[WARNING] Camera not available - cannot enroll. Click 'Skip for Now' to proceed.")
                 else:
                     self.enroll_btn.configure(state="disabled")
                     self.v_face_status.set("Please check the consent box to enable enrollment")
@@ -642,8 +661,29 @@ class EmployeePortal(PortalWindow):
             # Action buttons
             actions = ttk.Frame(wrap); actions.pack(fill="x")
             ttk.Button(actions, text="← Back", command=self._show_login).pack(side="left")
+            
+            # Skip button for users who don't want to verify face right now
+            ttk.Button(actions, text="Skip Face Verification", 
+                      command=lambda: self._skip_facial_recognition_with_warning()).pack(side="left", padx=10)
+            
             ttk.Button(actions, text="Start Verification", style="Primary.TButton", 
                       command=self._start_face_verification).pack(side="right")
+    
+    def _skip_facial_recognition_with_warning(self):
+        """Skip facial recognition and proceed to workspace"""
+        result = messagebox.askyesno(
+            "Skip Facial Recognition",
+            "Are you sure you want to skip facial recognition?\n\n"
+            "• You can enroll your face later from Settings\n"
+            "• Facial recognition adds an extra layer of security\n"
+            "• You will still have access to the workspace\n\n"
+            "Skip facial recognition now?",
+            parent=self
+        )
+        
+        if result:
+            logger.info(f"User {self._mfa_user} skipped facial recognition")
+            self._finalize_signin()
     
     def _start_face_enrollment(self):
         """Start facial recognition enrollment process"""
