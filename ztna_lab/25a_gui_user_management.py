@@ -13,6 +13,10 @@ def _save_users_file():
 
 def _add_user_dialog_impl(manager_portal):
     """Show dialog to add a new user - implementation for ManagerPortal"""
+    # IMMEDIATE PROOF THIS CODE IS RUNNING
+    import tkinter.messagebox as mb
+    mb.showinfo("Code Version Check", "Add User Dialog - Version with Checkboxes (Latest Code)")
+    
     dialog = tk.Toplevel(manager_portal)
     dialog.title("ZTNA - Add New User")
     dialog.geometry("600x750")
@@ -416,6 +420,10 @@ def _delete_user_impl(manager_portal, username):
 
 def _edit_user_dialog_impl(manager_portal, username):
     """Show dialog to edit an existing user - implementation for ManagerPortal"""
+    # IMMEDIATE PROOF THIS CODE IS RUNNING
+    import tkinter.messagebox as mb
+    mb.showinfo("Code Version Check", f"Edit User Dialog - Version with Pre-fill (Latest Code)\nEditing: {username}")
+    
     if username not in USERS:
         messagebox.showerror("Error", f"User '{username}' not found", parent=manager_portal)
         return
