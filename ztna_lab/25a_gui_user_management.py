@@ -53,6 +53,10 @@ def _add_user_dialog_impl(manager_portal):
     ttk.Label(header_frame, text="🔐 ZTNA", font=(UI_FONT, 16, "bold"), foreground=BLUE).pack(side="left")
     ttk.Label(header_frame, text="Add New Employee", font=(UI_FONT, 14, "bold")).pack(side="left", padx=(10, 0))
     
+    # Version indicator to verify latest code is loaded
+    ttk.Label(header_frame, text="[v2.0-checkboxes]", font=(UI_FONT, 8), foreground="green").pack(side="right")
+    print("[DEBUG-ADD-USER] Add User dialog opened - version 2.0 with checkboxes")
+    
     # Form fields
     # Username
     ttk.Label(content, text="Username *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
