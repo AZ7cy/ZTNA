@@ -102,7 +102,7 @@ def save_face_enrollment(username):
             if username in USERS:
                 USERS[username]['face_enrolled'] = True
                 USERS[username]['face_enrolled_at'] = enrollment_time
-                _save_users()
+                _persist_users()
                 logger.info(f"Face enrollment saved for {username}")
                 return True
             else:
@@ -122,7 +122,7 @@ def delete_face_enrollment(username):
             if username in USERS:
                 USERS[username]['face_enrolled'] = False
                 USERS[username].pop('face_enrolled_at', None)
-                _save_users()
+                _persist_users()
                 logger.info(f"Face enrollment deleted for {username}")
                 return True
             return False

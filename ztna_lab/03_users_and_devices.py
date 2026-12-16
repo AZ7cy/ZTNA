@@ -295,7 +295,32 @@ def load_users():
     for u,v in raw.items():
         if not isinstance(u,str) or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}",u) or not isinstance(v,dict): raise SystemExit("invalid users file")
         if not isinstance(v.get("pw"),dict) or not isinstance(v.get("role"),str) or not isinstance(v.get("totp"),str): raise SystemExit("invalid users file")
-        out[u]={"pw":v["pw"],"role":v["role"],"totp":v["totp"]}
+        # Preserve ALL fields from file, validate required ones
+        record = dict(v)  # Keep everything
+        record["pw"] = v["pw"]  # Ensure required
+        record["role"] = v["role"]  # Ensure required
+        record["totp"] = v["totp"]  # Ensure required
+        # Sanitize optional fields with safe defaults
+        record["first_name"] = str(v.get("first_name", ""))
+        record["last_name"] = str(v.get("last_name", ""))
+        record["email"] = str(v.get("email", ""))
+        record["phone"] = str(v.get("phone", ""))
+        record["shift"] = str(v.get("shift", "normal"))
+        # MFA methods: validate and default to ["totp"]
+        mfa = v.get("mfa_methods", ["totp"])
+        if isinstance(mfa, list):
+            record["mfa_methods"] = [m for m in mfa if m in {"totp", "email", "sms"}] or ["totp"]
+        else:
+            record["mfa_methods"] = ["totp"]
+        # Boolean biometric fields
+        record["face_enrolled"] = bool(v.get("face_enrolled", False))
+        record["biometric_consent_given"] = bool(v.get("biometric_consent_given", False))
+        # Timestamps (float or absent)
+        if "face_enrolled_at" in v and isinstance(v["face_enrolled_at"], (int, float)):
+            record["face_enrolled_at"] = float(v["face_enrolled_at"])
+        if "biometric_consent_at" in v and isinstance(v["biometric_consent_at"], (int, float)):
+            record["biometric_consent_at"] = float(v["biometric_consent_at"])
+        out[u] = record
     return out
 
 USERS = {}

@@ -14,13 +14,19 @@ def _save_users_file():
 def _add_user_dialog_impl(manager_portal):
     """Show dialog to add a new user - implementation for ManagerPortal"""
     dialog = tk.Toplevel(manager_portal)
-    dialog.title("ZTNA - Add New User (build consent-v2)")
+    dialog.title("ZTNA - Add New User")
     
     screen_height = dialog.winfo_screenheight()
     dialog_height = min(750, screen_height - 120)
     dialog.geometry(f"600x{dialog_height}")
     dialog.transient(manager_portal)
     dialog.grab_set()
+    
+    # Center dialog on screen
+    dialog.update_idletasks()
+    x = (dialog.winfo_screenwidth() // 2) - (600 // 2)
+    y = (dialog.winfo_screenheight() // 2) - (dialog_height // 2)
+    dialog.geometry(f"600x{dialog_height}+{x}+{y}")
     
     # Main container
     main_container = ttk.Frame(dialog)
@@ -39,18 +45,25 @@ def _add_user_dialog_impl(manager_portal):
     # Update scroll region when content changes
     def on_configure(event):
         canvas.configure(scrollregion=canvas.bbox("all"))
-        # Also update the width of the canvas window
         canvas.itemconfig(canvas_window, width=canvas.winfo_width())
     
     content.bind("<Configure>", on_configure)
     canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width))
     
-    # Mouse wheel scrolling
+    # Mouse wheel scrolling - scoped to dialog
     def on_mousewheel(event):
         canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-    canvas.bind_all("<MouseWheel>", on_mousewheel)
     
-    # Header with logo placeholder
+    def bind_mousewheel(event):
+        canvas.bind_all("<MouseWheel>", on_mousewheel)
+    
+    def unbind_mousewheel(event):
+        canvas.unbind_all("<MouseWheel>")
+    
+    dialog.bind("<Enter>", bind_mousewheel)
+    dialog.bind("<Leave>", unbind_mousewheel)
+    
+    # Header
     header_frame = ttk.Frame(content)
     header_frame.pack(fill="x", pady=(0, 20))
     ttk.Label(header_frame, text="🔐 ZTNA", font=(UI_FONT, 16, "bold"), foreground=BLUE).pack(side="left")
@@ -112,7 +125,7 @@ def _add_user_dialog_impl(manager_portal):
     ttk.Checkbutton(mfa_frame, text="Email Verification (sends 6-digit code to email)", variable=v_email_mfa).pack(anchor="w", pady=2)
     ttk.Checkbutton(mfa_frame, text="SMS Verification (sends code to phone - requires Twilio)", variable=v_sms).pack(anchor="w", pady=2)
     
-    # Facial Recognition Enrollment Option (moved before Work Shift for visibility)
+    # Facial Recognition Enrollment Option (single copy, before Work Shift)
     ttk.Separator(content).pack(fill="x", pady=(10, 10))
     ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     
@@ -199,53 +212,6 @@ def _add_user_dialog_impl(manager_portal):
     content.update_idletasks()
     canvas.configure(scrollregion=canvas.bbox("all"))
     
-    # Facial Recognition Enrollment Option (NEW)
-    ttk.Separator(content).pack(fill="x", pady=(10, 10))
-    ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    
-    # Biometric consent checkbox (required before enrollment)
-    v_biometric_consent = tk.BooleanVar(value=False)
-    consent_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
-    consent_frame.pack(fill="x", pady=(0, 10))
-    
-    consent_check = ttk.Checkbutton(consent_frame, 
-                                    text="[REQUIRED] User has consented to biometric data collection", 
-                                    variable=v_biometric_consent)
-    consent_check.pack(anchor="w", pady=2)
-    
-    consent_info = ttk.Label(consent_frame, 
-                            text="[WARNING] Required: User must consent before biometric enrollment.\n"
-                                 "Biometric data will be stored securely in Windows TPM and used only for authentication.",
-                            style="Muted.TLabel", 
-                            font=(UI_FONT, 8),
-                            foreground="#d9534f")
-    consent_info.pack(anchor="w", pady=(5, 0))
-    
-    # Face enrollment checkbox (only enabled when consent is given)
-    v_enroll_face = tk.BooleanVar(value=False)
-    enroll_check = ttk.Checkbutton(content, 
-                                   text="Enroll face now (Windows Hello will open for face capture)", 
-                                   variable=v_enroll_face,
-                                   state="disabled")
-    enroll_check.pack(anchor="w", pady=(10, 2))
-    
-    ttk.Label(content, text="If unchecked, user will enroll face on first login", 
-              style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
-    
-    # Enable/disable face enrollment based on consent
-    def on_consent_change():
-        if v_biometric_consent.get():
-            enroll_check.configure(state="normal")
-        else:
-            enroll_check.configure(state="disabled")
-            v_enroll_face.set(False)
-    
-    v_biometric_consent.trace_add("write", lambda *args: on_consent_change())
-    
-    # Update scroll region after all content added
-    content.update_idletasks()
-    canvas.configure(scrollregion=canvas.bbox("all"))
-    
     # BUTTONS OUTSIDE SCROLLABLE AREA
     button_container = ttk.Frame(dialog, padding=(10, 10))
     button_container.pack(side="bottom", fill="x")
@@ -264,7 +230,7 @@ def _add_user_dialog_impl(manager_portal):
         password = v_password.get()
         role = v_role.get()
         shift = v_shift.get()
-        device_name = v_device_name.get().strip()
+        device_name = v_device_name.get().strip().lower()  # Normalize to lowercase
         
         if not username or not first_name or not last_name or not email or not password or not role:
             messagebox.showerror("Error", "All fields marked with * are required", parent=dialog)
@@ -272,6 +238,11 @@ def _add_user_dialog_impl(manager_portal):
         
         if not device_name:
             messagebox.showerror("Error", "Device name is required", parent=dialog)
+            return
+        
+        # Validate device name format (lowercase alphanumeric and hyphens only)
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", device_name):
+            messagebox.showerror("Error", "Device name must contain only lowercase letters, numbers, and hyphens (1-64 chars)", parent=dialog)
             return
         
         if len(password) < 8:
@@ -316,9 +287,14 @@ def _add_user_dialog_impl(manager_portal):
             "email": email,
             "phone": v_phone.get().strip(),
             "mfa_methods": mfa_methods,
-            "face_enrolled": False,  # Will be set to True after first enrollment
-            "shift": shift  # Work shift for time-based alerts
+            "face_enrolled": False,
+            "shift": shift
         }
+        
+        # Store consent if given (even if not enrolling now)
+        if v_biometric_consent.get():
+            user_data["biometric_consent_given"] = True
+            user_data["biometric_consent_at"] = time.time()
         
         # Encrypt TOTP if cryptography available
         if _cryptography_available():
@@ -337,35 +313,32 @@ def _add_user_dialog_impl(manager_portal):
             "corporate_managed": v_corporate.get(),
             "registered_at": time.time()
         }
+        for field in POSTURE_W:
+            device_data[field] = False
+        device_data["last_report"] = time.time()
         
-        # Save to users and devices files
+        # Save to users and devices
         try:
             USERS[username] = user_data
             DEVICES[device_name] = device_data
             _save_users_file()
-            save_persisted_devices()  # Save devices file
+            save_persisted_devices()
             
             # Optional: Face enrollment NOW if requested
             if v_enroll_face.get() and not DEMO:
-                # Verify consent was given
                 if not v_biometric_consent.get():
                     messagebox.showerror("Consent Required", 
                                        "Biometric consent is required before face enrollment.",
                                        parent=dialog)
                     return
                 
-                # Close dialog first to show face enrollment
                 dialog.withdraw()
                 
                 try:
-                    # Pass consent_given=True to enrollment function
                     success, message = enroll_face_interactive(username, consent_given=True)
                     if success:
-                        # Update user record with enrollment
                         USERS[username]["face_enrolled"] = True
                         USERS[username]["face_enrolled_at"] = time.time()
-                        USERS[username]["biometric_consent_given"] = True
-                        USERS[username]["biometric_consent_at"] = time.time()
                         _save_users_file()
                         messagebox.showinfo("Face Enrolled", 
                                           f"Face enrolled successfully for {username}!\n\n{message}", 
@@ -373,12 +346,12 @@ def _add_user_dialog_impl(manager_portal):
                     else:
                         messagebox.showwarning("Face Enrollment Failed",
                                              f"User created but face enrollment failed:\n{message}\n\n"
-                                             "User can enroll face on first login.",
+                                             "User can enroll face later via Edit User.",
                                              parent=manager_portal)
                 except Exception as e:
                     messagebox.showerror("Face Enrollment Error",
                                        f"User created but face enrollment error:\n{str(e)}\n\n"
-                                       "User can enroll face on first login.",
+                                       "User can enroll face later via Edit User.",
                                        parent=manager_portal)
                 
                 dialog.deiconify()
@@ -454,7 +427,7 @@ def _delete_user_impl(manager_portal, username):
         return False
 
 def _edit_user_dialog_impl(manager_portal, username):
-    """Show dialog to edit an existing user - implementation for ManagerPortal"""
+    """Show dialog to edit an existing user with biometric consent support"""
     if username not in USERS:
         messagebox.showerror("Error", f"User '{username}' not found", parent=manager_portal)
         return
@@ -463,9 +436,18 @@ def _edit_user_dialog_impl(manager_portal, username):
     
     dialog = tk.Toplevel(manager_portal)
     dialog.title(f"ZTNA - Edit User: {username}")
-    dialog.geometry("600x700")
+    
+    screen_height = dialog.winfo_screenheight()
+    dialog_height = min(800, screen_height - 100)
+    dialog.geometry(f"650x{dialog_height}")
     dialog.transient(manager_portal)
     dialog.grab_set()
+    
+    # Center dialog
+    dialog.update_idletasks()
+    x = (dialog.winfo_screenwidth() // 2) - (650 // 2)
+    y = (dialog.winfo_screenheight() // 2) - (dialog_height // 2)
+    dialog.geometry(f"650x{dialog_height}+{x}+{y}")
     
     # Main container
     main_container = ttk.Frame(dialog)
@@ -492,7 +474,15 @@ def _edit_user_dialog_impl(manager_portal, username):
     # Mouse wheel scrolling
     def on_mousewheel(event):
         canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-    canvas.bind_all("<MouseWheel>", on_mousewheel)
+    
+    def bind_mousewheel(event):
+        canvas.bind_all("<MouseWheel>", on_mousewheel)
+    
+    def unbind_mousewheel(event):
+        canvas.unbind_all("<MouseWheel>")
+    
+    dialog.bind("<Enter>", bind_mousewheel)
+    dialog.bind("<Leave>", unbind_mousewheel)
     
     # Header
     header_frame = ttk.Frame(content)
@@ -505,28 +495,28 @@ def _edit_user_dialog_impl(manager_portal, username):
     v_first = tk.StringVar()
     e_first = ttk.Entry(content, textvariable=v_first, width=50)
     e_first.pack(fill="x", pady=(0, 12))
-    v_first.set(user_data.get("first_name", ""))  # Set value AFTER widget creation
+    v_first.set(user_data.get("first_name", ""))
     
     # Last Name
     ttk.Label(content, text="Last Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     v_last = tk.StringVar()
     e_last = ttk.Entry(content, textvariable=v_last, width=50)
     e_last.pack(fill="x", pady=(0, 12))
-    v_last.set(user_data.get("last_name", ""))  # Set value AFTER widget creation
+    v_last.set(user_data.get("last_name", ""))
     
     # Email
     ttk.Label(content, text="Email *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     v_email = tk.StringVar()
     e_email = ttk.Entry(content, textvariable=v_email, width=50)
     e_email.pack(fill="x", pady=(0, 12))
-    v_email.set(user_data.get("email", ""))  # Set value AFTER widget creation
+    v_email.set(user_data.get("email", ""))
     
     # Phone
     ttk.Label(content, text="Phone", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     v_phone = tk.StringVar()
     e_phone = ttk.Entry(content, textvariable=v_phone, width=50)
     e_phone.pack(fill="x", pady=(0, 12))
-    v_phone.set(user_data.get("phone", ""))  # Set value AFTER widget creation
+    v_phone.set(user_data.get("phone", ""))
     
     # Role
     ttk.Label(content, text="Role *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
@@ -554,16 +544,176 @@ def _edit_user_dialog_impl(manager_portal, username):
     ttk.Checkbutton(mfa_frame, text="Email Verification", variable=v_email_mfa).pack(anchor="w")
     ttk.Checkbutton(mfa_frame, text="SMS Verification", variable=v_sms).pack(anchor="w")
     
-    # Face Enrollment Status
-    ttk.Separator(content).pack(fill="x", pady=(10, 10))
-    face_enrolled = user_data.get("face_enrolled", False)
-    face_status = "✅ Enrolled" if face_enrolled else "❌ Not Enrolled"
-    ttk.Label(content, text=f"Facial Recognition: {face_status}", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    
-    if not face_enrolled and not DEMO:
-        ttk.Button(content, text="Enroll Face Now", command=lambda: _enroll_face_for_user(dialog, username)).pack(anchor="w", pady=(0, 12))
-    elif face_enrolled:
-        ttk.Button(content, text="Re-enroll Face", command=lambda: _enroll_face_for_user(dialog, username)).pack(anchor="w", pady=(0, 12))
+    # Biometric consent and face enrollment section (production only)
+    if not DEMO:
+        ttk.Separator(content).pack(fill="x", pady=(10, 10))
+        ttk.Label(content, text="Biometric Authentication", style="Section.TLabel", font=(UI_FONT, 12, "bold")).pack(anchor="w", pady=(0, 10))
+        
+        # Status labels (read-only info)
+        status_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
+        status_frame.pack(fill="x", pady=(0, 10))
+        
+        face_enrolled = user_data.get("face_enrolled", False)
+        face_status = "✅ Enrolled" if face_enrolled else "❌ Not Enrolled"
+        if face_enrolled and "face_enrolled_at" in user_data:
+            face_time = datetime.fromtimestamp(user_data["face_enrolled_at"]).strftime("%Y-%m-%d %H:%M:%S")
+            face_status += f" on {face_time}"
+        
+        ttk.Label(status_frame, text=f"Facial Recognition: {face_status}", 
+                 font=(UI_FONT, 10, "bold"), 
+                 foreground="#2d862d" if face_enrolled else "#d9534f").pack(anchor="w", pady=2)
+        
+        consent_given = user_data.get("biometric_consent_given", False)
+        consent_status = "✅ Given" if consent_given else "❌ Not given"
+        if consent_given and "biometric_consent_at" in user_data:
+            consent_time = datetime.fromtimestamp(user_data["biometric_consent_at"]).strftime("%Y-%m-%d %H:%M:%S")
+            consent_status += f" on {consent_time}"
+        
+        ttk.Label(status_frame, text=f"Biometric Consent: {consent_status}", 
+                 font=(UI_FONT, 10), 
+                 foreground="#2d862d" if consent_given else "#666").pack(anchor="w", pady=2)
+        
+        # Consent box (shown when consent not recorded)
+        v_new_consent = tk.BooleanVar(value=False)
+        if not consent_given:
+            consent_input_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
+            consent_input_frame.pack(fill="x", pady=(0, 10))
+            
+            ttk.Label(consent_input_frame, 
+                     text="⚠️ Biometric Data Collection Notice", 
+                     font=(UI_FONT, 10, "bold"),
+                     foreground="#d9534f").pack(anchor="w", pady=(0, 5))
+            
+            ttk.Label(consent_input_frame, 
+                     text="Facial biometric data will be:\n"
+                          "• Stored securely in Windows TPM (Trusted Platform Module)\n"
+                          "• Used only for identity verification and authentication\n"
+                          "• Never shared with third parties\n"
+                          "• Protected by enterprise-grade encryption\n\n"
+                          "Consent can be revoked by a manager at any time.",
+                     font=(UI_FONT, 9),
+                     foreground="#666",
+                     justify="left").pack(anchor="w", pady=(0, 5))
+            
+            ttk.Checkbutton(consent_input_frame, 
+                           text="✓ User has consented to biometric data collection", 
+                           variable=v_new_consent,
+                           style="Section.TCheckbutton").pack(anchor="w", pady=(5, 0))
+            
+            ttk.Label(consent_input_frame,
+                     text="Confirm the user has agreed (in person or in writing) before enrolling.",
+                     font=(UI_FONT, 8),
+                     foreground="#999",
+                     style="Muted.TLabel").pack(anchor="w", pady=(5, 0))
+        
+        # Enrollment controls
+        enroll_frame = ttk.Frame(content)
+        enroll_frame.pack(fill="x", pady=(10, 0))
+        
+        def refresh_status_after_action():
+            """Refresh the status display after consent/enrollment changes"""
+            # This would be called after save, but for now we just close and reopen
+            pass
+        
+        def enroll_or_reenroll_face():
+            """Enroll or re-enroll face with consent check"""
+            # Check if consent is recorded
+            has_consent = user_data.get("biometric_consent_given", False) or v_new_consent.get()
+            
+            if not has_consent:
+                messagebox.showerror("Consent Required", 
+                                   "Biometric consent must be given before enrollment.\n\n"
+                                   "Please tick the consent checkbox above.",
+                                   parent=dialog)
+                return
+            
+            # Record consent if newly given
+            if v_new_consent.get() and not user_data.get("biometric_consent_given"):
+                USERS[username]["biometric_consent_given"] = True
+                USERS[username]["biometric_consent_at"] = time.time()
+                _save_users_file()
+                audit(user=username, device="manager-console", resource="biometric-consent", 
+                     decision="ALLOW", reasons=[f"Manager recorded biometric consent for user {username}"])
+            
+            # Proceed with enrollment
+            dialog.withdraw()
+            try:
+                success, message = enroll_face_interactive(username, consent_given=True)
+                if success:
+                    USERS[username]["face_enrolled"] = True
+                    USERS[username]["face_enrolled_at"] = time.time()
+                    _save_users_file()
+                    messagebox.showinfo("Success", 
+                                      f"Face enrolled successfully for {username}!\n\n{message}", 
+                                      parent=dialog)
+                    dialog.destroy()
+                    manager_portal._refresh_users_tree()
+                else:
+                    messagebox.showerror("Failed", 
+                                       f"Face enrollment failed:\n{message}", 
+                                       parent=dialog)
+                    dialog.deiconify()
+            except Exception as e:
+                messagebox.showerror("Error", 
+                                   f"Face enrollment error:\n{str(e)}", 
+                                   parent=dialog)
+                dialog.deiconify()
+        
+        def revoke_consent_and_face():
+            """Revoke biometric consent and delete face enrollment"""
+            if not messagebox.askyesno("Revoke Biometric Consent",
+                                      f"This will:\n"
+                                      f"• Remove biometric consent for {username}\n"
+                                      f"• Delete all facial recognition data\n"
+                                      f"• User will need to re-consent to enroll again\n\n"
+                                      f"Are you sure?",
+                                      parent=dialog):
+                return
+            
+            try:
+                # Delete face enrollment
+                delete_face_enrollment(username)
+                # Remove consent
+                USERS[username]["biometric_consent_given"] = False
+                USERS[username].pop("biometric_consent_at", None)
+                _save_users_file()
+                
+                # Audit the revocation
+                audit(user=username, device="manager-console", resource="biometric-consent", 
+                     decision="DENY", reasons=[f"Manager revoked biometric consent for user {username}"])
+                
+                messagebox.showinfo("Success", 
+                                  f"Biometric consent revoked and face data removed for {username}", 
+                                  parent=dialog)
+                dialog.destroy()
+                manager_portal._refresh_users_tree()
+            except Exception as e:
+                messagebox.showerror("Error", 
+                                   f"Failed to revoke consent:\n{str(e)}", 
+                                   parent=dialog)
+        
+        # Enroll button (enabled based on consent)
+        can_enroll = user_data.get("biometric_consent_given", False) or v_new_consent.get()
+        enroll_btn_text = "Re-enroll Face" if face_enrolled else "Enroll Face Now"
+        enroll_btn = ttk.Button(enroll_frame, text=enroll_btn_text, 
+                               command=enroll_or_reenroll_face,
+                               state="normal" if can_enroll else "disabled")
+        enroll_btn.pack(side="left", padx=(0, 10))
+        
+        # Enable enroll button when consent checkbox is ticked
+        def on_new_consent_change(*args):
+            if not consent_given:  # Only update if consent wasn't already given
+                if v_new_consent.get():
+                    enroll_btn.configure(state="normal")
+                else:
+                    enroll_btn.configure(state="disabled")
+        
+        v_new_consent.trace_add("write", on_new_consent_change)
+        
+        # Revoke button (shown only if consent or enrollment exists)
+        if consent_given or face_enrolled:
+            ttk.Button(enroll_frame, text="Revoke Consent & Remove Face Data", 
+                      command=revoke_consent_and_face).pack(side="left")
     
     content.update_idletasks()
     canvas.configure(scrollregion=canvas.bbox("all"))
@@ -618,7 +768,7 @@ def _edit_user_dialog_impl(manager_portal, username):
             if old_data[key] != new_data[key]:
                 changes.append(f"{key}: '{old_data[key]}' -> '{new_data[key]}'")
         
-        # Update user data
+        # Update user data (preserve biometric fields)
         try:
             USERS[username]["first_name"] = new_data["first_name"]
             USERS[username]["last_name"] = new_data["last_name"]
@@ -627,6 +777,8 @@ def _edit_user_dialog_impl(manager_portal, username):
             USERS[username]["role"] = new_data["role"]
             USERS[username]["shift"] = new_data["shift"]
             USERS[username]["mfa_methods"] = new_data["mfa_methods"]
+            # Do NOT touch: face_enrolled, face_enrolled_at, biometric_consent_given, biometric_consent_at
+            
             _save_users_file()
             
             # Audit log the changes
@@ -639,7 +791,7 @@ def _edit_user_dialog_impl(manager_portal, username):
                 except Exception as audit_err:
                     logger.error(f"Failed to audit user update: {audit_err}")
                 
-                # Alert on role change (security-sensitive)
+                # Alert on role change
                 if old_data["role"] != new_data["role"]:
                     try:
                         alert_manager_immediately("MEDIUM", "USER_ROLE_CHANGED", username, "manager-console",
@@ -658,21 +810,3 @@ def _edit_user_dialog_impl(manager_portal, username):
     
     ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side="right", padx=(6, 0))
     ttk.Button(btn_frame, text="Save Changes", style="Primary.TButton", command=save_changes).pack(side="right")
-
-def _enroll_face_for_user(parent_dialog, username):
-    """Enroll or re-enroll face for a user"""
-    parent_dialog.withdraw()
-    
-    try:
-        success, message = enroll_face_interactive(username)
-        if success:
-            USERS[username]["face_enrolled"] = True
-            USERS[username]["face_enrolled_at"] = time.time()
-            _save_users_file()
-            messagebox.showinfo("Success", f"Face enrolled successfully for {username}!", parent=parent_dialog)
-        else:
-            messagebox.showerror("Failed", f"Face enrollment failed:\n{message}", parent=parent_dialog)
-    except Exception as e:
-        messagebox.showerror("Error", f"Face enrollment error:\n{str(e)}", parent=parent_dialog)
-    finally:
-        parent_dialog.deiconify()
