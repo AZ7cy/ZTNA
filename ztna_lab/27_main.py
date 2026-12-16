@@ -101,6 +101,15 @@ def main(argv=None):
                 
                 logger.info(f"[SUCCESS] Production config loaded: {env_vars_loaded} variables")
                 
+                # Resolve relative paths against ztna_files folder
+                base_dir = prod_env_file.parent
+                if os.environ.get('ZTNA_DATA_DIR') and not os.path.isabs(os.environ['ZTNA_DATA_DIR']):
+                    os.environ['ZTNA_DATA_DIR'] = str(base_dir / os.environ['ZTNA_DATA_DIR'])
+                if os.environ.get('ZTNA_AUDIT_EXTERNAL_ANCHOR_FILE') and not os.path.isabs(os.environ['ZTNA_AUDIT_EXTERNAL_ANCHOR_FILE']):
+                    os.environ['ZTNA_AUDIT_EXTERNAL_ANCHOR_FILE'] = str(base_dir / os.environ['ZTNA_AUDIT_EXTERNAL_ANCHOR_FILE'])
+                
+                logger.info(f"[OK] Data directory (absolute): {os.environ.get('ZTNA_DATA_DIR')}")
+                
                 # Verify critical email settings were loaded
                 if os.environ.get('ZTNA_ALERT_EMAIL_ENABLED') == '1':
                     logger.info(f"[OK] Email alerts enabled")

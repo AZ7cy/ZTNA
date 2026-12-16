@@ -14,8 +14,11 @@ def _save_users_file():
 def _add_user_dialog_impl(manager_portal):
     """Show dialog to add a new user - implementation for ManagerPortal"""
     dialog = tk.Toplevel(manager_portal)
-    dialog.title("ZTNA - Add New User")
-    dialog.geometry("600x750")
+    dialog.title("ZTNA - Add New User (build consent-v2)")
+    
+    screen_height = dialog.winfo_screenheight()
+    dialog_height = min(750, screen_height - 120)
+    dialog.geometry(f"600x{dialog_height}")
     dialog.transient(manager_portal)
     dialog.grab_set()
     
@@ -108,6 +111,49 @@ def _add_user_dialog_impl(manager_portal):
     ttk.Checkbutton(mfa_frame, text="TOTP (Authenticator App - Google Authenticator, Authy)", variable=v_totp).pack(anchor="w", pady=2)
     ttk.Checkbutton(mfa_frame, text="Email Verification (sends 6-digit code to email)", variable=v_email_mfa).pack(anchor="w", pady=2)
     ttk.Checkbutton(mfa_frame, text="SMS Verification (sends code to phone - requires Twilio)", variable=v_sms).pack(anchor="w", pady=2)
+    
+    # Facial Recognition Enrollment Option (moved before Work Shift for visibility)
+    ttk.Separator(content).pack(fill="x", pady=(10, 10))
+    ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    
+    # Biometric consent checkbox (required before enrollment)
+    v_biometric_consent = tk.BooleanVar(value=False)
+    consent_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
+    consent_frame.pack(fill="x", pady=(0, 10))
+    
+    consent_check = ttk.Checkbutton(consent_frame, 
+                                    text="[REQUIRED] User has consented to biometric data collection", 
+                                    variable=v_biometric_consent)
+    consent_check.pack(anchor="w", pady=2)
+    
+    consent_info = ttk.Label(consent_frame, 
+                            text="[WARNING] Required: User must consent before biometric enrollment.\n"
+                                 "Biometric data will be stored securely in Windows TPM and used only for authentication.",
+                            style="Muted.TLabel", 
+                            font=(UI_FONT, 8),
+                            foreground="#d9534f")
+    consent_info.pack(anchor="w", pady=(5, 0))
+    
+    # Face enrollment checkbox (only enabled when consent is given)
+    v_enroll_face = tk.BooleanVar(value=False)
+    enroll_check = ttk.Checkbutton(content, 
+                                   text="Enroll face now (Windows Hello will open for face capture)", 
+                                   variable=v_enroll_face,
+                                   state="disabled")
+    enroll_check.pack(anchor="w", pady=(10, 2))
+    
+    ttk.Label(content, text="If unchecked, user will enroll face on first login", 
+              style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
+    
+    # Enable/disable face enrollment based on consent
+    def on_consent_change():
+        if v_biometric_consent.get():
+            enroll_check.configure(state="normal")
+        else:
+            enroll_check.configure(state="disabled")
+            v_enroll_face.set(False)
+    
+    v_biometric_consent.trace_add("write", lambda *args: on_consent_change())
     
     # Work Shift Selection
     ttk.Label(content, text="Work Shift *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
