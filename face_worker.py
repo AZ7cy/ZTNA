@@ -212,8 +212,8 @@ def enroll_face(username):
         # Enrollment stages
         stages = [
             {"action": "front", "prompt": "Look straight ahead", "yaw_range": (-10, 10), "frames": []},
-            {"action": "left", "prompt": "Turn head LEFT", "yaw_range": (15, 40), "frames": []},
-            {"action": "right", "prompt": "Turn head RIGHT", "yaw_range": (-40, -15), "frames": []},
+            {"action": "left", "prompt": "Turn head LEFT (or just wait)", "yaw_range": (15, 40), "frames": []},
+            {"action": "right", "prompt": "Turn head RIGHT (or just wait)", "yaw_range": (-40, -15), "frames": []},
             {"action": "blink", "prompt": "Blink naturally", "frames": []}
         ]
         
@@ -221,8 +221,32 @@ def enroll_face(username):
         blink_detected = False
         blink_frames = 0
         frame_count = 0
+        start_time = time.time()
+        stage_start_time = time.time()
+        MAX_TOTAL_TIME = 90  # 90 seconds total timeout
+        MAX_STAGE_TIME = 20  # 20 seconds per stage timeout
         
         while current_stage < len(stages):
+            # Check timeouts
+            elapsed_total = time.time() - start_time
+            elapsed_stage = time.time() - stage_start_time
+            
+            if elapsed_total > MAX_TOTAL_TIME:
+                cap.release()
+                cv2.destroyAllWindows()
+                log_result(False, "Enrollment timeout - took too long")
+                return
+            
+            if elapsed_stage > MAX_STAGE_TIME:
+                # Auto-advance to next stage if stuck
+                log_progress("timeout", f"Stage {current_stage+1} timeout, advancing...", 10 + current_stage * 20)
+                current_stage += 1
+                stage_start_time = time.time()
+                if current_stage < len(stages):
+                    continue
+                else:
+                    break
+            
             ret, frame = cap.read()
             if not ret:
                 continue
@@ -277,8 +301,8 @@ def enroll_face(username):
                             
                             yaw, pitch = estimate_head_pose(landmarks_2d, frame.shape)
                         else:
-                            # Fallback: Use simple OpenCV-based estimation
-                            # Assume face is centered and looking forward
+                            # Fallback: Auto-advance based on time
+                            # In fallback mode, we can't detect actual movement, so just capture frames
                             yaw, pitch = 0, 0
                             landmarks_2d = []  # No detailed landmarks
                         
@@ -287,7 +311,7 @@ def enroll_face(username):
                             if landmarks_2d:
                                 is_blinking = detect_blink(landmarks_2d, LEFT_EYE, RIGHT_EYE)
                             else:
-                                # Fallback: Accept after delay (simulated blink)
+                                # Fallback: Simulate blink every 30 frames (~1 second)
                                 is_blinking = (frame_count % 30) < 5
                             
                             if is_blinking:
@@ -308,8 +332,13 @@ def enroll_face(username):
                             color = (0, 255, 0) if is_blinking else (0, 165, 255)
                         else:
                             # Head pose detection
-                            yaw_min, yaw_max = stage.get("yaw_range", (-180, 180))
-                            correct_pose = yaw_min <= yaw <= yaw_max
+                            if landmarks_2d:
+                                # Real detection: Check yaw range
+                                yaw_min, yaw_max = stage.get("yaw_range", (-180, 180))
+                                correct_pose = yaw_min <= yaw <= yaw_max
+                            else:
+                                # Fallback: Auto-capture frames every 3rd frame (no real pose detection)
+                                correct_pose = True  # Accept all frames in fallback mode
                             
                             if correct_pose and frame_count % 3 == 0:  # Capture every 3rd frame when pose is correct
                                 stage["frames"].append(face_roi)
@@ -320,7 +349,10 @@ def enroll_face(username):
                                     current_stage += 1
                                     log_progress("stage_complete", f"Stage {current_stage}/4 complete", 10 + current_stage * 20)
                             
-                            prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Yaw: {yaw:.1f}°"
+                            if landmarks_2d:
+                                prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Yaw: {yaw:.1f}°"
+                            else:
+                                prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Auto-capturing..."
                             color = (0, 255, 0) if correct_pose else (0, 165, 255)
                         
                         cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
@@ -330,11 +362,18 @@ def enroll_face(username):
                         cv2.putText(display_frame, prompt, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 165, 255), 2)
                         cv2.rectangle(display_frame, (x1, y1), (x1 + w_box, y1 + h_box), (0, 165, 255), 2)
             
-            # Progress bar
+            # Progress bar and instructions
             progress_pct = (current_stage / len(stages)) * 100
             bar_width = int((w - 40) * progress_pct / 100)
-            cv2.rectangle(display_frame, (20, h - 30), (w - 20, h - 10), (50, 50, 50), -1)
-            cv2.rectangle(display_frame, (20, h - 30), (20 + bar_width, h - 10), (0, 255, 0), -1)
+            cv2.rectangle(display_frame, (20, h - 60), (w - 20, h - 40), (50, 50, 50), -1)
+            cv2.rectangle(display_frame, (20, h - 60), (20 + bar_width, h - 40), (0, 255, 0), -1)
+            
+            # Add ESC instruction
+            cv2.putText(display_frame, "Press ESC to cancel", (20, h - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+            
+            # Show elapsed time
+            elapsed = int(time.time() - stage_start_time)
+            cv2.putText(display_frame, f"Time: {elapsed}s / {MAX_STAGE_TIME}s", (w - 150, h - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             
             cv2.imshow("Face Enrollment", display_frame)
             
