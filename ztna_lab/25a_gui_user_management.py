@@ -476,17 +476,26 @@ def _edit_user_dialog_impl(manager_portal, username):
     
     # First Name
     ttk.Label(content, text="First Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    v_first = tk.StringVar(value=user_data.get("first_name", ""))
+    first_name_value = user_data.get("first_name", "")
+    print(f"[DEBUG-EDIT] Setting first name StringVar to: '{first_name_value}'")
+    v_first = tk.StringVar(value=first_name_value)
+    print(f"[DEBUG-EDIT] StringVar v_first.get() = '{v_first.get()}'")
     ttk.Entry(content, textvariable=v_first, width=50).pack(fill="x", pady=(0, 12))
     
     # Last Name
     ttk.Label(content, text="Last Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    v_last = tk.StringVar(value=user_data.get("last_name", ""))
+    last_name_value = user_data.get("last_name", "")
+    print(f"[DEBUG-EDIT] Setting last name StringVar to: '{last_name_value}'")
+    v_last = tk.StringVar(value=last_name_value)
+    print(f"[DEBUG-EDIT] StringVar v_last.get() = '{v_last.get()}'")
     ttk.Entry(content, textvariable=v_last, width=50).pack(fill="x", pady=(0, 12))
     
     # Email
     ttk.Label(content, text="Email *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    v_email = tk.StringVar(value=user_data.get("email", ""))
+    email_value = user_data.get("email", "")
+    print(f"[DEBUG-EDIT] Setting email StringVar to: '{email_value}'")
+    v_email = tk.StringVar(value=email_value)
+    print(f"[DEBUG-EDIT] StringVar v_email.get() = '{v_email.get()}'")
     ttk.Entry(content, textvariable=v_email, width=50).pack(fill="x", pady=(0, 12))
     
     # Phone
