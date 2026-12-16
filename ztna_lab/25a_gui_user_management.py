@@ -13,10 +13,6 @@ def _save_users_file():
 
 def _add_user_dialog_impl(manager_portal):
     """Show dialog to add a new user - implementation for ManagerPortal"""
-    # IMMEDIATE PROOF THIS CODE IS RUNNING
-    import tkinter.messagebox as mb
-    mb.showinfo("Code Version Check", "Add User Dialog - Version with Checkboxes (Latest Code)")
-    
     dialog = tk.Toplevel(manager_portal)
     dialog.title("ZTNA - Add New User")
     dialog.geometry("600x750")
@@ -56,8 +52,6 @@ def _add_user_dialog_impl(manager_portal):
     header_frame.pack(fill="x", pady=(0, 20))
     ttk.Label(header_frame, text="🔐 ZTNA", font=(UI_FONT, 16, "bold"), foreground=BLUE).pack(side="left")
     ttk.Label(header_frame, text="Add New Employee", font=(UI_FONT, 14, "bold")).pack(side="left", padx=(10, 0))
-    
-    print("[DEBUG-ADD-USER] Add User dialog opened")
     
     # Form fields
     # Username
@@ -161,11 +155,9 @@ def _add_user_dialog_impl(manager_portal):
     
     # Facial Recognition Enrollment Option (NEW)
     ttk.Separator(content).pack(fill="x", pady=(10, 10))
-    print("[DEBUG-ADD-USER] About to create Facial Recognition section...")
     ttk.Label(content, text="Facial Recognition (Windows Hello)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     
     # Biometric consent checkbox (required before enrollment)
-    print("[DEBUG-ADD-USER] Creating biometric consent checkbox...")
     v_biometric_consent = tk.BooleanVar(value=False)
     consent_frame = ttk.Frame(content, relief="solid", borderwidth=1, padding=10)
     consent_frame.pack(fill="x", pady=(0, 10))
@@ -174,7 +166,6 @@ def _add_user_dialog_impl(manager_portal):
                                     text="[REQUIRED] User has consented to biometric data collection", 
                                     variable=v_biometric_consent)
     consent_check.pack(anchor="w", pady=2)
-    print("[DEBUG-ADD-USER] Consent checkbox CREATED and PACKED!")
     
     consent_info = ttk.Label(consent_frame, 
                             text="[WARNING] Required: User must consent before biometric enrollment.\n"
@@ -185,14 +176,12 @@ def _add_user_dialog_impl(manager_portal):
     consent_info.pack(anchor="w", pady=(5, 0))
     
     # Face enrollment checkbox (only enabled when consent is given)
-    print("[DEBUG-ADD-USER] Creating enroll face checkbox...")
     v_enroll_face = tk.BooleanVar(value=False)
     enroll_check = ttk.Checkbutton(content, 
                                    text="Enroll face now (Windows Hello will open for face capture)", 
                                    variable=v_enroll_face,
                                    state="disabled")
     enroll_check.pack(anchor="w", pady=(10, 2))
-    print("[DEBUG-ADD-USER] Enroll face checkbox CREATED and PACKED!")
     
     ttk.Label(content, text="If unchecked, user will enroll face on first login", 
               style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 12))
@@ -420,20 +409,11 @@ def _delete_user_impl(manager_portal, username):
 
 def _edit_user_dialog_impl(manager_portal, username):
     """Show dialog to edit an existing user - implementation for ManagerPortal"""
-    # IMMEDIATE PROOF THIS CODE IS RUNNING
-    import tkinter.messagebox as mb
-    mb.showinfo("Code Version Check", f"Edit User Dialog - Version with Pre-fill (Latest Code)\nEditing: {username}")
-    
     if username not in USERS:
         messagebox.showerror("Error", f"User '{username}' not found", parent=manager_portal)
         return
     
     user_data = USERS[username]
-    print(f"[DEBUG-EDIT] Loading data for user: {username}")
-    print(f"[DEBUG-EDIT] User data: {user_data}")
-    print(f"[DEBUG-EDIT] First name from data: '{user_data.get('first_name', '')}'")
-    print(f"[DEBUG-EDIT] Last name from data: '{user_data.get('last_name', '')}'")
-    print(f"[DEBUG-EDIT] Email from data: '{user_data.get('email', '')}'")
     
     dialog = tk.Toplevel(manager_portal)
     dialog.title(f"ZTNA - Edit User: {username}")
@@ -476,32 +456,31 @@ def _edit_user_dialog_impl(manager_portal, username):
     
     # First Name
     ttk.Label(content, text="First Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    first_name_value = user_data.get("first_name", "")
-    print(f"[DEBUG-EDIT] Setting first name StringVar to: '{first_name_value}'")
-    v_first = tk.StringVar(value=first_name_value)
-    print(f"[DEBUG-EDIT] StringVar v_first.get() = '{v_first.get()}'")
-    ttk.Entry(content, textvariable=v_first, width=50).pack(fill="x", pady=(0, 12))
+    v_first = tk.StringVar()
+    e_first = ttk.Entry(content, textvariable=v_first, width=50)
+    e_first.pack(fill="x", pady=(0, 12))
+    v_first.set(user_data.get("first_name", ""))  # Set value AFTER widget creation
     
     # Last Name
     ttk.Label(content, text="Last Name *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    last_name_value = user_data.get("last_name", "")
-    print(f"[DEBUG-EDIT] Setting last name StringVar to: '{last_name_value}'")
-    v_last = tk.StringVar(value=last_name_value)
-    print(f"[DEBUG-EDIT] StringVar v_last.get() = '{v_last.get()}'")
-    ttk.Entry(content, textvariable=v_last, width=50).pack(fill="x", pady=(0, 12))
+    v_last = tk.StringVar()
+    e_last = ttk.Entry(content, textvariable=v_last, width=50)
+    e_last.pack(fill="x", pady=(0, 12))
+    v_last.set(user_data.get("last_name", ""))  # Set value AFTER widget creation
     
     # Email
     ttk.Label(content, text="Email *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    email_value = user_data.get("email", "")
-    print(f"[DEBUG-EDIT] Setting email StringVar to: '{email_value}'")
-    v_email = tk.StringVar(value=email_value)
-    print(f"[DEBUG-EDIT] StringVar v_email.get() = '{v_email.get()}'")
-    ttk.Entry(content, textvariable=v_email, width=50).pack(fill="x", pady=(0, 12))
+    v_email = tk.StringVar()
+    e_email = ttk.Entry(content, textvariable=v_email, width=50)
+    e_email.pack(fill="x", pady=(0, 12))
+    v_email.set(user_data.get("email", ""))  # Set value AFTER widget creation
     
     # Phone
     ttk.Label(content, text="Phone", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
-    v_phone = tk.StringVar(value=user_data.get("phone", ""))
-    ttk.Entry(content, textvariable=v_phone, width=50).pack(fill="x", pady=(0, 12))
+    v_phone = tk.StringVar()
+    e_phone = ttk.Entry(content, textvariable=v_phone, width=50)
+    e_phone.pack(fill="x", pady=(0, 12))
+    v_phone.set(user_data.get("phone", ""))  # Set value AFTER widget creation
     
     # Role
     ttk.Label(content, text="Role *", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
