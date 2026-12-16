@@ -400,9 +400,9 @@ class ManagerPortal(PortalWindow):
         ttk.Button(btn_bar, text="Delete Selected", command=self._delete_user).pack(side="left")
         
         # Users tree
-        self.users_tree = self._tree(t, ("username", "first_name", "last_name", "email", "phone", "role", "mfa"), 
-                                      ("Username", "First Name", "Last Name", "Email", "Phone", "Role", "MFA Methods"), 
-                                      (120, 120, 120, 180, 120, 100, 150), stretch="mfa")
+        self.users_tree = self._tree(t, ("username", "first_name", "last_name", "email", "phone", "role", "mfa", "face", "consent"), 
+                                      ("Username", "First Name", "Last Name", "Email", "Phone", "Role", "MFA Methods", "Face enrolled", "Biometric consent"), 
+                                      (120, 120, 120, 180, 120, 100, 150, 100, 130), stretch="consent")
         self._refresh_users_tree()
 
     def _refresh_users_tree(self):
@@ -417,8 +417,10 @@ class ManagerPortal(PortalWindow):
             phone = user_data.get("phone", "")
             role = user_data.get("role", "employee")
             mfa_methods = ", ".join(user_data.get("mfa_methods", ["totp"]))
+            face_enrolled = "Yes" if user_data.get("face_enrolled") else "No"
+            biometric_consent = "Yes" if user_data.get("biometric_consent_given") else "No"
             
-            self.users_tree.insert("", "end", values=(username, first_name, last_name, email, phone, role, mfa_methods))
+            self.users_tree.insert("", "end", values=(username, first_name, last_name, email, phone, role, mfa_methods, face_enrolled, biometric_consent))
 
     def _add_user_dialog(self):
         """Show dialog to add a new user"""

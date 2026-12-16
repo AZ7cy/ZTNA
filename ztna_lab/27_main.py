@@ -150,6 +150,14 @@ def main(argv=None):
     elif mode == "gui":
         try:
             logger.info(f"Starting GUI in {'DEMO' if DEMO else 'PRODUCTION'} mode")
+            
+            # Load persisted devices from production_data/devices.json
+            try:
+                load_persisted_devices()
+                logger.info(f"[OK] Loaded {len(DEVICES)} persisted device(s)")
+            except RuntimeError as e:
+                logger.warning(f"[WARNING] Could not load persisted devices: {e}")
+            
             app = App()
         except tk.TclError as exc:
             logger.error(f"Cannot open display for GUI: {exc}")
