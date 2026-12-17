@@ -105,6 +105,10 @@ def estimate_head_pose(landmarks, image_shape):
     
     landmarks: list of Landmark objects (MediaPipe) or (x, y) tuples
     image_shape: (height, width, channels) tuple
+    
+    Returns: (pitch, yaw) where:
+    - pitch: up/down head tilt (-30 to +30°, positive = looking up)
+    - yaw: left/right head turn (-40 to +40°, negative = looking left)
     """
     try:
         # Extract coordinates, handling both Landmark objects and tuples
@@ -156,24 +160,19 @@ def estimate_head_pose(landmarks, image_shape):
         # Convert rotation vector to rotation matrix
         rotation_mat, _ = cv2.Rodrigues(rotation_vec)
         
-        # Extract Euler angles
-        # yaw (left/right), pitch (up/down), roll (tilt)
-        sy = np.sqrt(rotation_mat[0, 0] * rotation_mat[0, 0] + rotation_mat[1, 0] * rotation_mat[1, 0])
+        # Extract Euler angles using correct rotation matrix interpretation
+        # Pitch = arcsin(-R[2,0])  (up/down)
+        # Yaw = arctan2(R[1,0], R[0,0])  (left/right)
+        # Roll = arctan2(-R[2,1], R[2,2])  (tilt)
         
-        singular = sy < 1e-6
-        
-        if not singular:
-            yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
-            pitch = np.arctan2(-rotation_mat[2, 0], sy)
-        else:
-            yaw = np.arctan2(-rotation_mat[1, 2], rotation_mat[1, 1])
-            pitch = np.arctan2(-rotation_mat[2, 0], sy)
+        pitch = np.arcsin(-rotation_mat[2, 0])
+        yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
         
         # Convert to degrees
-        yaw = np.degrees(yaw)
         pitch = np.degrees(pitch)
+        yaw = np.degrees(yaw)
         
-        return yaw, pitch
+        return pitch, yaw
     except Exception as e:
         # Fallback if landmarks are invalid
         return 0, 0
@@ -292,15 +291,34 @@ def find_camera():
                 return index
     return None
 
-def compute_embedding(recognizer, face_image):
-    """Compute face embedding using SFace"""
-    # SFace expects 112x112 aligned face
-    aligned_face = cv2.resize(face_image, (112, 112))
-    embedding = recognizer.feature(aligned_face)
-    return embedding
+def compute_embedding(recognizer, face_image, face_data=None):
+    """
+    Compute face embedding using SFace
+    
+    face_data: If provided, use recognizer.alignCrop() for proper alignment
+               Otherwise fall back to simple 112x112 resize
+    """
+    try:
+        if face_data is not None:
+            # Use proper landmark-based alignment
+            aligned_face = recognizer.alignCrop(face_data, face_image)
+        else:
+            # Fallback: simple resize (less accurate)
+            aligned_face = cv2.resize(face_image, (112, 112))
+        
+        embedding = recognizer.feature(aligned_face)
+        return embedding
+    except Exception as e:
+        # Fallback: simple resize
+        aligned_face = cv2.resize(face_image, (112, 112))
+        embedding = recognizer.feature(aligned_face)
+        return embedding
 
 def cosine_similarity(emb1, emb2):
     """Compute cosine similarity between two embeddings"""
+    # Flatten embeddings to handle (1,128) or (128,) shapes
+    emb1 = np.array(emb1).flatten()
+    emb2 = np.array(emb2).flatten()
     return np.dot(emb1, emb2) / (np.linalg.norm(emb1) * np.linalg.norm(emb2))
 
 def enroll_face(username):
@@ -423,7 +441,7 @@ def enroll_face(username):
                     if has_landmarks:
                         if landmarks is not None:
                             # Real detection using MediaPipe Face Landmarks
-                            yaw, pitch = estimate_head_pose(landmarks, frame.shape)
+                            pitch, yaw = estimate_head_pose(landmarks, frame.shape)
                         else:
                             # Fallback: Auto-advance based on time
                             yaw, pitch = 0, 0
@@ -713,7 +731,7 @@ def verify_face(username, stored_embedding, challenges):
                     
                     if has_landmarks and landmarks is not None:
                         # Real detection: Check yaw range
-                        yaw, _ = estimate_head_pose(landmarks, frame.shape)
+                        pitch, yaw = estimate_head_pose(landmarks, frame.shape)
                     else:
                         # Fallback: Simulate head turn
                         yaw = yaw_range[0] + 5 if time.time() - start_time > 2 else 0

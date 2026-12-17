@@ -85,7 +85,7 @@ class EmployeePortal(PortalWindow):
         
         user_data = USERS[user]
         pw_data = user_data.get("pw", {})
-        if not _pw_matches(password, pw_data):
+        if not pw_verify(password, pw_data):
             messagebox.showerror("Sign in", "Invalid username or password", parent=self); return
         
         logger.info(f"[SIGNIN] Step 1 passed: password verified for {user}")
