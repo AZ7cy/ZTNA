@@ -38,7 +38,7 @@ START_PRODUCTION_GUI.bat
 START_PRODUCTION.bat
 ```
 
-The sections below describe production sign-in, manager credentials, devices and alert settings.
+See **[PRODUCTION_SETUP.md](PRODUCTION_SETUP.md)** for the step-by-step production setup guide for new managers.
 
 ## Installation
 
