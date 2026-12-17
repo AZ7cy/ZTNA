@@ -8,78 +8,90 @@ This package integrates the employee portal and ZTNA manager console into the ma
 
 ## 🚀 Quick Start
 
+```batch
+python ztna.py
+```
+
+A **mode selection window** opens first: choose **Demo** or **Production** and click **Start ZTNA** (Cancel exits without touching any data). It works from any folder: configuration and data are always read next to `ztna.py`. If the production files are missing, the Production option is disabled and the window names the missing file.
+
 ### Demo Mode (Testing & Learning)
 ```batch
-# Windows: Double-click this file
+# Windows: Double-click this file (skips the mode window and creates new demo passwords on every launch)
 START_DEMO.bat
-
-# Or the original launcher
-START_ZTNA_GUI.bat
 ```
 
 Demo mode includes:
-- 20 pre-made users with auto-rotating passwords
+- 20 pre-made users, with their passwords shown in the **Demo credentials** window on every launch
+- Simple sign-in: password, then manager approval (the demo users are fake, so there is no email, SMS, authenticator or face step)
 - Localhost-only binding (127.0.0.1)
 - Instant setup, no configuration
-- All features enabled (MFA, alerts, biometrics)
 
 ### Production Mode (Real Deployment)
 ```batch
-# Step 1: Run the interactive setup wizard
+# Step 1: Run the interactive setup wizard (creates .env.production and production_data/users.json on this computer)
 python setup_production.py
 
-# Step 2: Test locally with production config
+# Step 2: Test locally with production config (or choose Production in the mode window)
 START_PRODUCTION_GUI.bat
 
 # Step 3: Deploy the production server
 START_PRODUCTION.bat
 ```
 
-See **[PRODUCTION_SETUP.md](PRODUCTION_SETUP.md)** for the complete production guide.
+See **[PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md)** for the complete production guide.
 
 ## Installation
 
 1. Install Python 3.10 or newer from python.org. Make sure the standard Tk/Tcl component is included.
 2. Install all dependencies: `python -m pip install -r requirements-enterprise.txt`
-3. Choose your mode (demo or production) and launch
+   The desktop GUI needs them too: `cryptography` (encrypted authenticator secrets), `pillow` (logo), `opencv-python` and `mediapipe>=0.10.33` (face recognition with liveness checks), `twilio` (SMS) and `websockets` (live updates between windows). MediaPipe 0.10.30 does not work on Windows.
+3. The face models are included in `models/` (YuNet face detector, SFace face recognizer, MediaPipe face landmarker).
+4. Choose your mode (demo or production) and launch.
 
 ## Two Operating Modes
 
 ### 🧪 Demo Mode
 - **Purpose:** Testing, learning, demonstrations
 - **Users:** 20 pre-made users (alice, bob, carol, etc.)
-- **Passwords:** Auto-rotating, shown in popup on launch
+- **Passwords:** Shown in the Demo credentials window on every launch; `START_DEMO.bat` creates new ones each time
+- **Sign-in:** Password, then manager approval
 - **Network:** Localhost only (127.0.0.1:8443)
 - **Data:** Stored in `desktop_data_gui/`
 - **Setup:** None required, works out-of-box
 
 ### 🚀 Production Mode
 - **Purpose:** Real-world deployments
-- **Users:** Real user accounts with strong authentication
-- **Passwords:** Secure, user-managed
+- **Users:** Real accounts created with `python setup_production.py` (and the manager console's Users tab)
+- **Sign-in:** Password, a one-time code by email or SMS (or an authenticator app), face recognition with liveness checks, then manager approval
 - **Network:** Network-ready (configurable binding)
 - **Data:** Stored in `production_data/`
 - **Setup:** Run `python setup_production.py` wizard
 
-Both modes support all features:
-- ✅ Multi-Factor Authentication (TOTP + Email + Biometric)
-- ✅ Real-time Security Alerts (10 detection types)
-- ✅ Email/SMS/Webhook Notifications
+Features:
+- ✅ Multi-factor authentication in production (email/SMS one-time codes, authenticator app, face recognition with liveness)
+- ✅ Real-time security alerts (29 alert types, see below)
+- ✅ Email/SMS/Webhook notifications
 - ✅ Zero Trust access control
 - ✅ Tamper-evident audit chain
 - ✅ SIEM dashboard
 
-## Manager demo credentials
+## Your data stays on your computer
+
+`.env`, `.env.production`, `production_data/` and `desktop_data_gui/` are ignored by git and never committed. The repository contains no accounts, passwords, keys, email addresses or phone numbers. A new manager runs `python setup_production.py` on their own computer to create their own settings and accounts.
+
+## Manager credentials
+
+**Demo mode** has built-in manager credentials:
 
 - Username: `Ztna`
 - Password: `Ztna123`
 
-These credentials are hard-coded for the isolated desktop demonstration only. Do not use them in a production deployment or expose demo mode to untrusted users. For non-demo mode, configure `ZTNA_DEMO=0`, a provisioned user store, and `ZTNA_MANAGER_USER` / `ZTNA_MANAGER_PASSWORD` for the separate desktop manager login.
+These are for the isolated desktop demonstration only. **Production mode has no built-in manager password:** set `ZTNA_MANAGER_USER` and `ZTNA_MANAGER_PASSWORD` in your local `.env.production`; the web manager login also needs `ZTNA_MANAGER_LOGIN_ENABLED=1` and refuses every attempt while no credentials are configured.
 
 ## What's new: employee + manager consoles
 
 - The launcher opens **separate Employee and Manager windows** that share the same in-process policy engine and audit chain.
-- An employee's sign-in (password + authenticator code + registered device) appears in the manager's **Sign-in requests** tab. Approval opens one session; denial and manager notes are shown to the employee. Requests expire after 10 minutes, approvals after 5.
+- An employee's sign-in appears in the manager's **Sign-in requests** tab. Approval opens one session; denial and manager notes are shown to the employee. Requests expire after 10 minutes, approvals after 5.
 - An in-process event queue wakes the manager UI quickly when sign-ins, session controls, or temporary app exceptions change; a slower refresh remains as a recovery/safety net.
 - Manager session controls include **revoke session**, **sign user out everywhere**, **require fresh MFA on the next app request**, and **block a device** (including ending sessions on that device for the running lab).
 - The sign-in request context includes recent failed logins, device management/health, recent location signal and the last approved sign-in. A deliberate bulk-approval action is limited to pending office requests from managed devices scoring 90+ health; the manager must confirm it.
@@ -90,13 +102,23 @@ These credentials are hard-coded for the isolated desktop demonstration only. Do
 
 ## Employee sign-in
 
-Employee accounts are provisioned with random passwords on first launch. The startup dialog shows each username, role, password and TOTP secret once. The employee sign-in form supports all seeded roles and registered demo devices. For a quick isolated demonstration, select **Generate demo code** to fill the current TOTP code. The helper is intended only for a local lab; in real deployments, employees should use their enrolled authenticator and production identity provider.
+**Demo mode:** pick the user and device, enter the password from the Demo credentials window, and the request goes straight to the manager for approval.
+
+**Production mode:**
+
+1. Username, password and registered device.
+2. Choose how to receive the code: **Email** or **SMS**.
+3. Enter the 6-digit one-time code (valid 5 minutes, single use, 3 attempts; **Resend Code** after 60 seconds) or a code from the authenticator app. `ZTNA_MFA_REQUIRED_COUNT` sets how many of the account's methods must be verified (unset = all of them).
+4. Face recognition. The first time, the employee gives consent and enrolls: look straight, turn the head left, turn it right, then blink. Later sign-ins check the face and two random liveness challenges (blink, turn left or turn right). With `ZTNA_FACE_REQUIRED=0` the employee may skip this step; the skip is recorded in the audit log.
+5. The manager approves the request and the workspace opens.
+
+An account marked `"verification_exempt": true` in your local `production_data/users.json` skips steps 2-4 (password and manager approval still apply). Use it only for test accounts; every other account keeps the full verification.
 
 The demo roster includes engineering, DevOps, security, HR, finance, sales, support, legal, executive and admin roles. The available resource catalogue includes the wiki, HR database, admin panel, source code, CI/CD, CRM, finance ledger, support desk, legal vault, SIEM console and executive reports.
 
 ## Employee workspace
 
-The employee UI shows identity/session context, device trust score, and role-eligible resources. Clicking **Request access** invokes the same policy engine used by the main application. A resource request evaluates role-based access, micro-segmentation, device posture, location, allowed hours, MFA freshness, risk, and audit availability. A successful decision displays synthetic sample content; blocked requests do not return resource content. Step-up MFA can be verified and then the request retried.
+The employee UI shows identity/session context, device trust score, and role-eligible resources. Clicking **Request access** invokes the same policy engine used by the main application. A resource request evaluates role-based access, micro-segmentation, device posture, location, allowed hours, MFA freshness, risk, and audit availability. A successful decision displays synthetic sample content; blocked requests do not return resource content. Step-up MFA can be verified and then the request retried; in demo mode **Generate code** fills in the code.
 
 ## Manager console
 
@@ -108,42 +130,13 @@ The manager view contains:
 - Access event log with search/filter
 - Active sessions, session revocation, sign-out-everywhere, forced step-up MFA, and device blocking
 - Identity and micro-segmentation eligibility
-- Device posture profiles
+- Devices: register devices and change device health
+- Users: add and edit employee accounts
 - Resource policy editor
 - Security alerts with reviewed / false-alarm / incident-confirmed outcomes
 - Audit log view, integrity verification, JSONL export, search/filter, and daily summary
 
 Alert acknowledgement means “reviewed/seen”; it does not approve access or resolve an incident. The audit chain is intended as tamper-evident lab evidence. If verification fails, preserve the original log and anchor files; do not edit hashes to force a pass.
-
-## Security and demo limitations
-
-This is a **desktop lab/simulation**, not a production-ready remote access gateway. The policy and audit logic is exercised locally, while resource previews are synthetic data. Device posture checkboxes in demo mode simulate endpoint signals and are not genuine endpoint attestation. Production requires a real identity provider, managed-device attestation, secure deployment, key management, TLS, centralized monitoring and operational incident response.
-
-Because the desktop GUI is standalone and intentionally does not run a network service, windows opened from one launcher share live state, but a separate launcher on another laptop does not. Cross-laptop live operation requires a shared authenticated backend over the LAN or a central service; it cannot be achieved by a standalone GUI alone.
-
-This package does **not** yet implement cross-laptop synchronization or a persistent manager account store with mandatory manager TOTP. The manager demo login (`Ztna` / `Ztna123`) remains demo-only. Device blocks are in-memory for the current process; use the database-backed enterprise/admin control plane for persistent production enforcement.
-
-## Source layout
-
-`ztna.py` is the entry point and import name, as before. The code itself is split into 27 ordered parts in
-[`ztna_lab/`](ztna_lab/README.md) (configuration, crypto, audit chain, policy engine, HTTP gateway, enterprise API,
-DNS, GUI portals, ...). The entry point runs them in order in one shared namespace, so the program behaves exactly
-like the former single file. Keep the `ztna_lab` folder next to `ztna.py`.
-
-## Tests
-
-Built-in self-test:
-
-```powershell
-$env:ZTNA_DEMO = "1"
-$env:ZTNA_DEMO_OTP = "1"
-python ztna.py selftest
-```
-
-The packaged code was checked for Python syntax. Targeted tests for sign-in approvals, temporary app exceptions, forced MFA, and the native GUI passed under a virtual display. The built-in self-test reported 9 passed, 5 skipped, 0 failed. The complete all-module test suite exceeded the available execution window and should be run locally before relying on this lab.
-
-Optional enterprise API dependencies are listed in `requirements-enterprise.txt`; the native Tkinter GUI itself uses Python's standard library.
-
 
 ## Manager console: Dashboard tab (SIEM view)
 
@@ -159,7 +152,24 @@ Data-layer tests: `python tests/test_siem_dashboard.py`.
 
 ## Manager console: Devices tab
 
-Lists **every** employee in the directory with the devices enrolled to them (employees with no device are shown as "No device enrolled"; devices whose owner is not in the directory are grouped separately). Each device shows health score, the five posture checks and a status (Healthy / Below score 70 / Report is stale / No report yet / Blocked). Use the search box to find an employee or device. In the lab, click a PASS/FAIL cell to flip that check (audited).
+Lists **every** employee in the directory with the devices enrolled to them (employees with no device are shown as "No device enrolled"; devices whose owner is not in the directory are grouped separately). Each device shows health score, the five posture checks and a status (Healthy / Below score 70 / Report is stale / No report yet / Blocked). Use the search box to find an employee or device.
+
+- **Register a device:** enter a device ID (lowercase letters, numbers and hyphens), choose the employee, tick **Company-managed** if it applies, and click **Register device**. An employee can have two or more devices; new devices appear in the employee sign-in list. A new device starts with every check at FAIL until you set its health or the employee signs in from it.
+- **Change device health:** click a PASS/FAIL cell to change that check. Every change is audited; in production it is also saved to `production_data/devices.json`.
+
+## Security alerts
+
+Alerts go to the manager console and, when enabled, to email and SMS. Configure them in your local `.env.production`:
+
+- Email: `ZTNA_ALERT_EMAIL_ENABLED=1`, `ZTNA_SMTP_HOST`, `ZTNA_SMTP_PORT`, `ZTNA_SMTP_USER`, `ZTNA_SMTP_PASS`, `ZTNA_EMAIL_FROM`, `ZTNA_ALERT_EMAILS`
+- SMS (Twilio): `ZTNA_ALERT_SMS_ENABLED=1`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` (a number you own in Twilio), `ZTNA_ALERT_PHONES`
+- Webhook (optional): `ZTNA_ALERT_WEBHOOK`
+
+Each email shows the alert, the user and their role, the device, and the details; untrusted text is escaped. The same alert for the same user and severity is sent at most once a minute; repeats still appear in the console.
+
+**Sent by email and SMS (20):** MANAGER_LOGIN_FAILED, MANAGER_LOGIN / MANAGER_LOGIN_SUCCESS, MANAGER_BRUTE_FORCE, MANAGER_LOGIN_UNUSUAL_HOUR, FAILED_LOGIN, MFA_FAILURE (web and desktop step-up), MFA_REPEATED_FAILURES, MFA_MAX_ATTEMPTS_EXCEEDED, MFA_METHOD_SWITCHING, MFA_RATE_LIMITED, MFA_UNUSUAL_HOUR, FACE_VERIFY_FAILED, USER_ROLE_CHANGED, MULTIPLE_DEVICE_ACCESS, RAPID_DEVICE_SWITCH, PRIVILEGE_ESCALATION_ATTEMPT, REPEATED_ACCESS_ATTEMPTS, ADMIN_ACCESS_ATTEMPT, RAPID_RESOURCE_SCANNING, FIRST_TIME_SENSITIVE_ACCESS.
+
+**Manager console only (9):** HIGH_RISK_ACCESS_DENIED, ELEVATED_RISK_REQUEST, SEGMENT_VIOLATION, REPEATED_DENIALS, BRUTE_FORCE_SUSPECTED, SHIFT_VIOLATION, IMPOSSIBLE_TRAVEL, EXTRA_ACCESS_REQUEST, EXTRA_ACCESS_PATTERN.
 
 ## Sign-in requests: history, logging and live counters
 
@@ -168,8 +178,49 @@ Lists **every** employee in the directory with the devices enrolled to them (emp
 - **Approval history.** The Sign-in requests tab has a Waiting / History / All switch, shows the outcome, who decided, when it was decided or closed, and the reason, and a timeline line for the selected request. Export CSV includes the new columns and a readable outcome.
 - **Live counters.** Tab headings show `Sign-in requests (n)`, `App exceptions (n)` and `Alerts (n · m high)`; the header band summarises them; the Dashboard's Alerts heading shows the open count. They refresh immediately on sign-in, exception and alert events.
 
-## Extra-access alerts, and the audit-fix report
+## Extra-access alerts
 
 Employee requests for access beyond their role raise a tracked alert (HIGH for sensitive apps, unmanaged or weak devices, or a pattern of requests), closed automatically by the manager's decision, with expiry and a timeline on the App-exceptions tab. New settings: `ZTNA_EXCEPTION_REQUEST_TTL` (seconds an unanswered request stays open, default 86400). The history retention setting `ZTNA_SIGNIN_HISTORY_DAYS` now also applies to extra-access requests.
 
-See **FIXES.md** for the 24 audited bugs (authentication, OTP ordering, throttling, races, sessions, database errors), the evidence for each, and the actual test results. Run everything with `python tests/run_suite.py`.
+## Security and demo limitations
+
+This is a **desktop lab/simulation**, not a production-ready remote access gateway. The policy and audit logic is exercised locally, while resource previews are synthetic data. Device health set in the Devices tab (in either mode) is a manager-entered record, not genuine endpoint attestation. Production requires a real identity provider, managed-device attestation, secure deployment, key management, TLS, centralized monitoring and operational incident response. Face recognition needs a camera and currently runs on Windows only.
+
+Because the desktop GUI is standalone and intentionally does not run a network service, windows opened from one launcher share live state, but a separate launcher on another laptop does not. Cross-laptop live operation requires a shared authenticated backend over the LAN or a central service; it cannot be achieved by a standalone GUI alone.
+
+This package does **not** yet implement cross-laptop synchronization or a persistent manager account store with mandatory manager TOTP. Device blocks are in-memory for the current process; use the database-backed enterprise/admin control plane for persistent production enforcement.
+
+## Source layout
+
+`ztna.py` is the entry point and import name, as before. The code itself is split into 34 ordered parts in
+[`ztna_lab/`](ztna_lab/README.md) (configuration, crypto, audit chain, policy engine, HTTP gateway, enterprise API,
+DNS, GUI portals, MFA, alerts, facial recognition, ...). The entry point runs them in order in one shared namespace, so the program behaves exactly
+like the former single file. Keep the `ztna_lab` folder next to `ztna.py`. `face_worker.py` runs the camera checks in a separate process and reads the models from `models/`.
+
+## Desktop app (optional)
+
+Builds `ZTNA.exe` with the ZTNA logo as its icon and adds a desktop shortcut (PowerShell, run in this folder):
+
+```powershell
+python -m pip install --upgrade pyinstaller pillow
+python -c "from PIL import Image; im=Image.open('assets/ztna_gui_logo.png').convert('RGBA'); s=max(im.size); sq=Image.new('RGBA',(s,s),(0,0,0,0)); sq.paste(im,((s-im.width)//2,(s-im.height)//2)); sq.save(r'$env:TEMP\ztna.ico', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+@'
+import os, shutil, subprocess, sys
+here = os.path.dirname(sys.executable)
+py = shutil.which("pythonw") or shutil.which("python")
+subprocess.Popen([py, os.path.join(here, "ztna.py"), "gui"], cwd=here)
+'@ | Set-Content -Encoding utf8 "$env:TEMP\ztna_launcher.py"
+python -m PyInstaller --noconfirm --onefile --windowed --name ZTNA --icon "$env:TEMP\ztna.ico" --distpath . --workpath "$env:TEMP\ztna_build" --specpath "$env:TEMP\ztna_build" "$env:TEMP\ztna_launcher.py"
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'ZTNA.lnk')); $s.TargetPath = "$PWD\ZTNA.exe"; $s.WorkingDirectory = "$PWD"; $s.Save()
+```
+
+`ZTNA.exe` starts `ztna.py`, so it always uses your current `.env.production` (no rebuild after changing settings such as SMS). Keep it in this folder; the computer needs Python and the requirements installed. Do not commit `ZTNA.exe`.
+
+## Tests
+
+```powershell
+python tests/run_suite.py
+python ztna.py selftest
+```
+
+Latest local run on Windows: the suite ran 149 tests with 3 failures, all in the systemd unit test (Windows paths cannot be quoted for systemd); the built-in self-test reported 7 passed, 7 skipped, 0 failed.
