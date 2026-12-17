@@ -78,9 +78,14 @@ def main(argv=None):
         if ttk is None or messagebox is None:
             raise SystemExit("tkinter is not available (install python3-tk)")
 
-        # Show mode selector if production setup exists
-        selected_mode = _show_mode_selector()
-        logger.info(f"Mode selector returned: {selected_mode}")
+        # Show mode selector UNLESS ZTNA_SKIP_MODE_SELECTOR is set
+        # This allows batch files to run demo/production mode directly
+        if os.environ.get("ZTNA_SKIP_MODE_SELECTOR") == "1":
+            selected_mode = "demo" if os.environ.get("ZTNA_DEMO") == "1" else "production"
+            logger.info(f"Mode selector skipped (ZTNA_SKIP_MODE_SELECTOR=1), using: {selected_mode}")
+        else:
+            selected_mode = _show_mode_selector()
+            logger.info(f"Mode selector returned: {selected_mode}")
         
         if selected_mode is None:
             logger.info("User cancelled, exiting")

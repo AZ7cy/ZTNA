@@ -1,7 +1,7 @@
 @echo off
-REM ZTNA Lab - Production Mode Launcher
+REM ZTNA Lab - Production Mode Launcher (bypasses mode selector)
 echo ===============================================
-echo   ZTNA Lab - Production Mode
+echo   ZTNA Lab - Production Mode (Server)
 echo ===============================================
 echo.
 
@@ -29,5 +29,6 @@ echo WARNING: Ensure firewall rules are properly configured!
 echo.
 pause
 
-python ztna.py gui
+REM Start production server (not GUI)
+python ztna.py server
 pause

@@ -1,5 +1,5 @@
 @echo off
-REM ZTNA Lab - Demo Mode Launcher
+REM ZTNA Lab - Demo Mode Launcher (bypasses mode selector)
 echo ===============================================
 echo   ZTNA Lab - Demo Mode
 echo ===============================================
@@ -18,6 +18,7 @@ set ZTNA_DATA_DIR=desktop_data_gui
 set ZTNA_HOST=127.0.0.1
 set ZTNA_PORT=8443
 set ZTNA_DEMO_ROTATE_PASSWORDS=1
+set ZTNA_SKIP_MODE_SELECTOR=1
 
 REM Load notification settings if .env exists
 if exist .env (
