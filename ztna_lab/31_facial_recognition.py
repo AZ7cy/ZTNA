@@ -24,6 +24,8 @@ import json
 import time
 import sys
 import random
+import tempfile
+import os
 from collections import deque
 
 # Face recognition state
@@ -348,40 +350,54 @@ def enroll_face_interactive(username, consent_given=False):
             bufsize=1
         )
         
-        # Read progress messages
-        result = None
-        try:
-            for line in process.stdout:
-                line = line.strip()
-                if not line:
-                    continue
-                
-                try:
-                    msg = json.loads(line)
-                    if msg.get("type") == "progress":
-                        logger.debug(f"Face enrollment progress: {msg.get('message')}")
-                    elif msg.get("type") == "result":
-                        result = msg
-                        break
-                except json.JSONDecodeError:
-                    logger.warning(f"Invalid JSON from worker: {line}")
-            
-            # Wait for process to finish (with timeout)
-            try:
-                process.wait(timeout=90)  # 90 seconds for enrollment
-            except subprocess.TimeoutExpired:
-                process.kill()
-                return False, "Enrollment timeout - process took too long"
+        # Read progress messages in a separate thread to avoid deadlock
+        result = [None]  # Use list to allow modification in nested function
+        stderr_output = []
+        read_complete = threading.Event()
         
-        finally:
-            # Ensure process is terminated
-            if process.poll() is None:
-                process.kill()
+        def read_output():
+            try:
+                for line in process.stdout:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    
+                    try:
+                        msg = json.loads(line)
+                        if msg.get("type") == "progress":
+                            logger.debug(f"Face enrollment progress: {msg.get('message')}")
+                        elif msg.get("type") == "result":
+                            result[0] = msg
+                            break
+                    except json.JSONDecodeError:
+                        logger.warning(f"Invalid JSON from worker: {line}")
+                
+                # Read any remaining stderr
+                for line in process.stderr:
+                    stderr_output.append(line.strip())
+            except Exception as e:
+                logger.error(f"Error reading face worker output: {e}")
+            finally:
+                read_complete.set()
+        
+        reader_thread = threading.Thread(target=read_output, daemon=True)
+        reader_thread.start()
+        
+        # Wait for process to finish (with timeout)
+        try:
+            process.wait(timeout=90)  # 90 seconds for enrollment
+        except subprocess.TimeoutExpired:
+            process.kill()
+            read_complete.wait(timeout=2)  # Wait briefly for reader thread to finish
+            return False, "Enrollment timeout - process took too long"
+        
+        # Wait for reader thread to finish
+        read_complete.wait(timeout=5)
         
         # Check result
-        if result is None:
-            stderr = process.stderr.read() if process.stderr else ""
-            return False, f"Enrollment failed - no result received. Error: {stderr[:200]}"
+        if result[0] is None:
+            stderr_text = '\n'.join(stderr_output) if stderr_output else ""
+            return False, f"Enrollment failed - no result received. Error: {stderr_text[:200]}"
         
         if result.get("success"):
             # Store template
@@ -469,9 +485,34 @@ def verify_face_with_liveness(username):
             str(worker_path),
             "verify",
             username,
-            json.dumps(embedding),
-            json.dumps(challenges)
+            embedding_file,  # Path to temp file with embedding
+            challenges_file  # Path to temp file with challenges
         ]
+        
+        # Create temporary files with the sensitive data
+        import tempfile
+        embedding_file = None
+        challenges_file = None
+        
+        try:
+            # Write embedding to temp file
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                json.dump(embedding, f)
+                embedding_file = f.name
+            
+            # Write challenges to temp file
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                json.dump(challenges, f)
+                challenges_file = f.name
+            
+            cmd = [
+                sys.executable,
+                str(worker_path),
+                "verify",
+                username,
+                embedding_file,
+                challenges_file
+            ]
         
         process = subprocess.Popen(
             cmd,
@@ -481,42 +522,67 @@ def verify_face_with_liveness(username):
             bufsize=1
         )
         
-        # Read progress messages
-        result = None
         try:
-            for line in process.stdout:
-                line = line.strip()
-                if not line:
-                    continue
-                
+            # Read progress messages in a separate thread to avoid deadlock
+            result = [None]  # Use list to allow modification in nested function
+            stderr_output = []
+            read_complete = threading.Event()
+            
+            def read_output():
                 try:
-                    msg = json.loads(line)
-                    if msg.get("type") == "progress":
-                        logger.debug(f"Face verification progress: {msg.get('message')}")
-                    elif msg.get("type") == "result":
-                        result = msg
-                        break
-                except json.JSONDecodeError:
-                    logger.warning(f"Invalid JSON from worker: {line}")
+                    for line in process.stdout:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        
+                        try:
+                            msg = json.loads(line)
+                            if msg.get("type") == "progress":
+                                logger.debug(f"Face verification progress: {msg.get('message')}")
+                            elif msg.get("type") == "result":
+                                result[0] = msg
+                                break
+                        except json.JSONDecodeError:
+                            logger.warning(f"Invalid JSON from worker: {line}")
+                    
+                    # Read any remaining stderr
+                    for line in process.stderr:
+                        stderr_output.append(line.strip())
+                except Exception as e:
+                    logger.error(f"Error reading face worker output: {e}")
+                finally:
+                    read_complete.set()
+            
+            reader_thread = threading.Thread(target=read_output, daemon=True)
+            reader_thread.start()
             
             # Wait for process to finish (with timeout)
             try:
                 process.wait(timeout=45)  # 45 seconds for verification
             except subprocess.TimeoutExpired:
                 process.kill()
+                read_complete.wait(timeout=2)  # Wait briefly for reader thread to finish
                 _track_verification_failure(username)
                 return False, "Verification timeout - process took too long"
-        
+            
+            # Wait for reader thread to finish
+            read_complete.wait(timeout=5)
+            
+            # Check result
+            if result[0] is None:
+                stderr_text = '\n'.join(stderr_output) if stderr_output else ""
+                _track_verification_failure(username)
+                return False, f"Verification failed - no result received. Error: {stderr_text[:200]}"
+            
+            result = result[0]
         finally:
-            # Ensure process is terminated
-            if process.poll() is None:
-                process.kill()
-        
-        # Check result
-        if result is None:
-            stderr = process.stderr.read() if process.stderr else ""
-            _track_verification_failure(username)
-            return False, f"Verification failed - no result received. Error: {stderr[:200]}"
+            # Clean up temporary files
+            for temp_file in [embedding_file, challenges_file]:
+                if temp_file:
+                    try:
+                        os.remove(temp_file)
+                    except Exception as e:
+                        logger.debug(f"Failed to remove temp file {temp_file}: {e}")
         
         if result.get("success"):
             # Audit log success

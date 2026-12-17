@@ -95,6 +95,7 @@ class EmployeePortal(PortalWindow):
         self._mfa_password = password
         self._mfa_device = dev
         self._mfa_location = loc
+        self._face_ok = False  # Reset face recognition flag for new user
         _save_gui_preferences({"username": user, "device": dev, "location": loc})
         
         # Check which MFA methods are required
@@ -707,6 +708,11 @@ class EmployeePortal(PortalWindow):
     
     def _start_face_enrollment(self):
         """Start facial recognition enrollment process"""
+        # Prevent double-launch
+        if self._face_worker_thread is not None and self._face_worker_thread.is_alive():
+            logger.warning(f"[SIGNIN] Face enrollment already in progress for {self._mfa_user}")
+            return
+        
         # Check consent
         if not hasattr(self, 'v_biometric_consent') or not self.v_biometric_consent.get():
             messagebox.showerror("Consent Required", 
@@ -781,6 +787,11 @@ class EmployeePortal(PortalWindow):
     
     def _start_face_verification(self):
         """Start facial recognition verification with liveness checks"""
+        # Prevent double-launch
+        if self._face_worker_thread is not None and self._face_worker_thread.is_alive():
+            logger.warning(f"[SIGNIN] Face verification already in progress for {self._mfa_user}")
+            return
+        
         self.v_face_status.set("Opening camera for verification...")
         self.update()
         

@@ -736,3 +736,118 @@ def stop_alert_notification_worker():
             _alert_worker_thread.join(timeout=5)
         except Exception as e:
             logger.error(f"Error stopping alert worker: {e}")
+
+# =====================================================================================================
+#  Generic Notification Wrappers
+#  Provide generic send_email_notification and send_sms_notification functions
+#  for use by other modules (MFA, etc.) that need to send notifications
+# =====================================================================================================
+
+def send_email_notification(recipients, subject, body):
+    """
+    Send a generic email notification.
+    
+    Args:
+        recipients: Single email string or list of email addresses
+        subject: Email subject line
+        body: Email body text
+    
+    Returns:
+        bool: True if email was queued successfully, False otherwise
+    """
+    if isinstance(recipients, str):
+        recipients = [recipients]
+    
+    if not recipients:
+        logger.warning("No recipients provided for email notification")
+        return False
+    
+    smtp_host = os.environ.get('ZTNA_SMTP_HOST')
+    smtp_port = int(os.environ.get('ZTNA_SMTP_PORT', '587'))
+    smtp_user = os.environ.get('ZTNA_SMTP_USER')
+    smtp_pass = os.environ.get('ZTNA_SMTP_PASS')
+    email_from = os.environ.get('ZTNA_EMAIL_FROM', 'noreply@ztna.local')
+    
+    if not all([smtp_host, smtp_user, smtp_pass]):
+        logger.warning("SMTP not configured for email notification")
+        return False
+    
+    try:
+        import smtplib
+        from email.mime.text import MIMEText
+        
+        for recipient in recipients:
+            msg = MIMEText(body)
+            msg['Subject'] = subject
+            msg['From'] = email_from
+            msg['To'] = recipient
+            
+            with smtplib.SMTP(smtp_host, smtp_port) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+            
+            logger.info(f"Email notification sent to {recipient}")
+        
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send email notification: {e}")
+        return False
+
+
+def send_sms_notification(recipients, message, priority="normal"):
+    """
+    Send a generic SMS notification via Twilio.
+    
+    Args:
+        recipients: Single phone number string or list of phone numbers
+        message: SMS message body
+        priority: "normal" or "high" (for future use)
+    
+    Returns:
+        bool: True if SMS was sent/queued successfully, False otherwise
+    """
+    if isinstance(recipients, str):
+        recipients = [recipients]
+    
+    if not recipients:
+        logger.warning("No recipients provided for SMS notification")
+        return False
+    
+    twilio_sid = os.environ.get('TWILIO_ACCOUNT_SID')
+    twilio_token = os.environ.get('TWILIO_AUTH_TOKEN')
+    twilio_from = os.environ.get('TWILIO_FROM_NUMBER')
+    
+    if not all([twilio_sid, twilio_token, twilio_from]):
+        logger.warning("Twilio not configured for SMS notification")
+        return False
+    
+    try:
+        from twilio.rest import Client
+        
+        client = Client(twilio_sid, twilio_token)
+        
+        for recipient in recipients:
+            # Ensure phone number is in E.164 format
+            phone = recipient.strip()
+            if not phone.startswith('+'):
+                # Try to guess country code (default to +1 for US)
+                if len(phone) == 10:
+                    phone = f"+1{phone}"
+                elif len(phone) == 11 and phone.startswith('1'):
+                    phone = f"+{phone}"
+                elif not phone.startswith('+'):
+                    phone = f"+{phone}"
+            
+            msg = client.messages.create(
+                body=message,
+                from_=twilio_from,
+                to=phone
+            )
+            
+            logger.info(f"SMS notification sent to {phone} (SID: {msg.sid})")
+        
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send SMS notification: {e}")
+        return False

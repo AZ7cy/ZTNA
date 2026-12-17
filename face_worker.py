@@ -821,7 +821,7 @@ def verify_face(username, stored_embedding, challenges):
 
 def main():
     if len(sys.argv) < 2:
-        log_result(False, "Usage: face_worker.py <enroll|verify> <username> [<stored_embedding>] [<challenges>]")
+        log_result(False, "Usage: face_worker.py <enroll|verify> <username> [<stored_embedding_file>] [<challenges_file>]")
         return
     
     mode = sys.argv[1]
@@ -834,8 +834,26 @@ def main():
             log_result(False, "Missing stored embedding for verification")
             return
         
-        stored_embedding = json.loads(sys.argv[3])
-        challenges = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
+        # Read embedding and challenges from temporary files (more secure than CLI args)
+        embedding_file = sys.argv[3]
+        challenges_file = sys.argv[4] if len(sys.argv) > 4 else None
+        
+        try:
+            with open(embedding_file, 'r') as f:
+                stored_embedding = json.load(f)
+        except Exception as e:
+            log_result(False, f"Failed to read embedding file: {e}")
+            return
+        
+        challenges = []
+        if challenges_file:
+            try:
+                with open(challenges_file, 'r') as f:
+                    challenges = json.load(f)
+            except Exception as e:
+                log_result(False, f"Failed to read challenges file: {e}")
+                return
+        
         verify_face(username, stored_embedding, challenges)
     else:
         log_result(False, f"Unknown mode: {mode}")
