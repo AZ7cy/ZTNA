@@ -11,8 +11,7 @@ echo   - Full audit logging
 echo   - Manager console enabled
 echo.
 echo Manager Console Credentials:
-echo   Username: Ztna
-echo   Password: Ztna123
+echo   ZTNA_MANAGER_USER and ZTNA_MANAGER_PASSWORD from your local .env.production
 echo.
 echo.
 pause

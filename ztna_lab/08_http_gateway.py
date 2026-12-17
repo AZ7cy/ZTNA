@@ -96,11 +96,12 @@ class H(BaseHTTPRequestHandler):
                 MANAGER_LOGIN_FAILS.popleft()
             if len(MANAGER_LOGIN_FAILS) >= 12:
                 return self.send(429, {"error": "too many manager login attempts; wait a minute"})
-        expected_user = os.environ.get("ZTNA_MANAGER_USER", "Ztna")
-        expected_password = os.environ.get("ZTNA_MANAGER_PASSWORD", "Ztna123")
+        # Built-in credentials exist only in demo mode; production must configure its own (no public default password)
+        expected_user = os.environ.get("ZTNA_MANAGER_USER", "Ztna" if DEMO else "")
+        expected_password = os.environ.get("ZTNA_MANAGER_PASSWORD", "Ztna123" if DEMO else "")
         user = str(data.get("username", ""))[:64]
         password = str(data.get("password", ""))[:256]
-        if not (_ct_eq(user, expected_user) & _ct_eq(password, expected_password)):
+        if not (expected_user and expected_password) or not (_ct_eq(user, expected_user) & _ct_eq(password, expected_password)):
             with MANAGER_LOGIN_LOCK:
                 MANAGER_LOGIN_FAILS.append(now)
             if audit_allowed(self.real_ip(), "manager-login-deny", limit=20, window=60):

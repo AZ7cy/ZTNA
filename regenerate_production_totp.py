@@ -72,7 +72,8 @@ def main():
     with open(users_file, "r", encoding="utf-8") as f:
         users = json.load(f)
     
-    username = "reviewer"
+    import sys
+    username = (sys.argv[1] if len(sys.argv) > 1 else input("Username to regenerate the TOTP secret for: ")).strip()
     if username not in users:
         print(f"❌ ERROR: User '{username}' not found!")
         return 1
