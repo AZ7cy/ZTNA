@@ -248,6 +248,16 @@ class DesktopZTNA:
             note_fail(sess["user"], "desktop")
             self._audit(user=sess["user"], device=sess["device"], resource="stepup",
                        decision="DENY", reasons=["bad step-up code"])
+            # Same manager alert as a failed web step-up (MFA_FAILURE); alerting must never break the desktop flow
+            try:
+                n = recent_fails(sess["user"], "desktop")
+                details = (f"[FAILED] MFA step-up verification failed in the desktop app.\n"
+                           f"Username: {sess['user']}\nDevice: {sess['device']}\nIP Address: 127.0.0.1 (desktop app)\n"
+                           f"Time: {datetime.now().strftime('%I:%M %p on %B %d, %Y')}\n"
+                           f"Recent failures: {n} in last 10 minutes\nAction: Requires step-up MFA for sensitive resource")
+                alert_manager_immediately("HIGH" if n >= 3 else "MEDIUM", "MFA_FAILURE", sess["user"], sess["device"], details)
+            except Exception as e:
+                logger.error(f"Failed to send desktop step-up failure alert: {e}")
             return False, "Authentication failed"
         release_auth_attempt(sess["user"], "desktop")
         # Record the event first so an unavailable audit log cannot grant fresh MFA.

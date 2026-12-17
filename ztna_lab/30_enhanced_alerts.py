@@ -219,6 +219,15 @@ def detect_suspicious_pattern(user, device, resource, decision):
     if resource in sensitive_resources and decision == "ALLOW":
         # Check if this is first ever access to this resource
         previous_access = any(res == resource for res, ts, dec in USER_ACCESS_HISTORY[user][:-1])
+        if not previous_access:
+            # The in-memory history starts empty after every restart, so also check the stored access log
+            # (this decision is already recorded there: an earlier ALLOW means a count above 1)
+            try:
+                with closing(sqlite3.connect(DB_FILE, timeout=5)) as c:
+                    n = c.execute("SELECT COUNT(*) FROM access_events WHERE user=? AND resource=? AND decision='ALLOW'", (user, resource)).fetchone()[0]
+                previous_access = n > 1
+            except sqlite3.Error:
+                pass
         
         if not previous_access:
             details = f"First-time access to sensitive resource: {resource}"

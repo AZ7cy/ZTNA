@@ -349,7 +349,20 @@ class ManagerPortal(PortalWindow):
         e = ttk.Entry(bar, textvariable=self.v_dev_filter, width=26); e.pack(side="right"); e.bind("<KeyRelease>", lambda _e: self._refresh_posture())
         ttk.Label(bar, text="Find employee or device", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         ttk.Label(t, text=("Every employee and the devices enrolled to them. Click a PASS/FAIL cell to flip that check (lab only)." if DEMO
-                           else "Every employee and the devices enrolled to them. Posture is read-only: it comes from endpoint attestation."), style="Muted.TLabel").pack(anchor="w", pady=(0, 6))
+                           else "Every employee and the devices enrolled to them. Click a PASS/FAIL cell to change that device health check; every change is audited and saved."),
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 6))
+        # Register an extra device for an employee (an employee can have two or more devices)
+        reg = ttk.Frame(t); reg.pack(fill="x", pady=(0, 8))
+        ttk.Label(reg, text="Register a device:", style="Strong.TLabel").pack(side="left")
+        self.v_new_dev = tk.StringVar(); ttk.Entry(reg, textvariable=self.v_new_dev, width=22).pack(side="left", padx=(8, 6))
+        ttk.Label(reg, text="for employee", style="Muted.TLabel").pack(side="left")
+        self.v_new_dev_owner = tk.StringVar()
+        self.cb_new_dev_owner = ttk.Combobox(reg, textvariable=self.v_new_dev_owner, values=sorted(USERS), state="readonly", width=18,
+                                             postcommand=lambda: self.cb_new_dev_owner.configure(values=sorted(USERS)))
+        self.cb_new_dev_owner.pack(side="left", padx=6)
+        self.v_new_dev_managed = tk.BooleanVar(value=False)
+        ttk.Checkbutton(reg, text="Company-managed", variable=self.v_new_dev_managed).pack(side="left", padx=6)
+        ttk.Button(reg, text="Register device", style="Primary.TButton", command=self._register_device).pack(side="left", padx=6)
         frame = ttk.Frame(t); frame.pack(fill="both", expand=True)
         cols = ("role", "dept", "health", "os_updated", "disk_encrypted", "firewall", "antivirus", "corporate_managed", "status")
         tree = ttk.Treeview(frame, columns=cols, show="tree headings", selectmode="browse")
@@ -367,7 +380,29 @@ class ManagerPortal(PortalWindow):
         tree.tag_configure("weak", foreground=BAD_RED); tree.tag_configure("blocked", foreground=BAD_RED, font=(UI_FONT, 9, "bold"))
         tree.tag_configure("waiting", foreground=BLUE_MUTED)
         self.dev_tree = tree; self._dev_sig = None
-        if DEMO: tree.bind("<Button-1>", self._device_click)
+        tree.bind("<Button-1>", self._device_click)  # demo and production: click a PASS/FAIL cell to change that check
+
+    def _register_device(self):
+        """Register a new device for an employee from the Devices tab (saved to the local device registry and audited)."""
+        dev = self.v_new_dev.get().strip().lower(); owner = self.v_new_dev_owner.get().strip()
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", dev):
+            messagebox.showerror("Register device", "Device ID: 1-64 lowercase letters, numbers and hyphens.", parent=self); return
+        if dev in DEVICES:
+            messagebox.showerror("Register device", f"Device '{dev}' is already registered.", parent=self); return
+        if owner not in USERS:
+            messagebox.showerror("Register device", "Choose the employee who owns this device.", parent=self); return
+        try:
+            audit(user=self.manager_user, device=dev, resource="device-control", decision="POLICY", reasons=[f"device registered for {owner}"])
+        except (AuditFull, AuditTamper) as exc:
+            messagebox.showerror("Register device", f"The device was not registered: {exc}", parent=self); return
+        DEVICES[dev] = {"owner": owner, **{k: False for k in POSTURE_W}, "corporate_managed": bool(self.v_new_dev_managed.get()), "last_report": 0.0}
+        try: save_persisted_devices()
+        except OSError as exc:
+            DEVICES.pop(dev, None)
+            messagebox.showerror("Register device", f"The device registry could not be saved: {exc}", parent=self); return
+        self.v_new_dev.set(""); self.v_new_dev_managed.set(False)
+        messagebox.showinfo("Register device", f"'{dev}' is registered to {owner}. Set its health checks in the table below.", parent=self)
+        self._refresh()
 
     # Unused: the later _tab_policies definition below builds the Policies tab.
     def _tab_policies_unused(self):
@@ -637,11 +672,12 @@ class ManagerPortal(PortalWindow):
         tree.yview_moveto(top)
 
     def _set_posture(self, device, field, value):
-        if not DEMO:
-            messagebox.showwarning("Read-only", "Production posture must come from authenticated endpoint attestation.", parent=self); return
         DEVICES[device][field] = bool(value); DEVICES[device]["last_report"] = time.time()
         try: audit(user=self.manager_user, device=device, resource="posture", decision="POLICY", reasons=[f"{field}={bool(value)}"])
         except (AuditFull, AuditTamper) as exc: messagebox.showerror("Audit failure", str(exc), parent=self)
+        if not DEMO:  # production device health set by the manager is kept across restarts
+            try: save_persisted_devices()
+            except OSError as exc: messagebox.showerror("Device health", f"The change could not be saved: {exc}", parent=self)
         self._refresh()
 
     # ---- refresh loop

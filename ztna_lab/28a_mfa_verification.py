@@ -224,7 +224,7 @@ def verify_mfa_code(user, method, code):
             
             # Alert on failed verification
             try:
-                alert_mfa_verification_failure(user, method, None, "Invalid code")
+                alert_mfa_verification_failure(user, method, None, "Invalid code", final=remaining <= 0)
             except:
                 pass
             

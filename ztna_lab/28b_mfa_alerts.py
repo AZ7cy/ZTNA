@@ -154,13 +154,15 @@ def alert_mfa_verification_success(user, method, device=None):
     # Log to audit
     logger.info(f"MFA success: {user} verified {method} from device {device or 'unknown'}")
 
-def alert_mfa_verification_failure(user, method, device=None, reason="Invalid code"):
-    """Alert on failed MFA verification"""
+def alert_mfa_verification_failure(user, method, device=None, reason="Invalid code", final=False):
+    """Alert on failed MFA verification. final=True: this failure used up the code's last attempt, which raises
+    MFA_MAX_ATTEMPTS_EXCEEDED, so MFA_REPEATED_FAILURES is not sent as a second HIGH alert for the same event."""
     # Track the failed attempt
     track_mfa_attempt(user, method, False)
     
     # Check for repeated failures (brute force)
-    detect_mfa_failed_attempts(user, method, device)
+    if not final:
+        detect_mfa_failed_attempts(user, method, device)
     
     # Check for method switching (bypass attempt)
     detect_mfa_method_switching(user, method, device)

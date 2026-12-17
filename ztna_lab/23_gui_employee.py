@@ -47,6 +47,8 @@ class EmployeePortal(PortalWindow):
         ttk.Label(grid, textvariable=self.v_who, style="Muted.TLabel").grid(row=1, column=1, sticky="w", pady=(0, 4))
         self._form_row(grid, 2, "Password", lambda p: ttk.Entry(p, textvariable=self.v_pass, show="•", width=36))
         self.cb_dev = self._form_row(grid, 3, "Registered device", lambda p: ttk.Combobox(p, textvariable=self.v_dev, state="readonly", width=34))
+        # Devices the manager registers while this window is open show up the next time the list is opened
+        self.cb_dev.configure(postcommand=lambda: self.cb_dev.configure(values=sorted(d for d, v in DEVICES.items() if v.get("owner") == self.v_user.get().strip())))
         self.cb_dev.bind("<<ComboboxSelected>>", lambda _e: self.v_devinfo.set(_device_summary(self.v_dev.get())))
         ttk.Label(grid, textvariable=self.v_devinfo, style="Muted.TLabel").grid(row=4, column=1, sticky="w", pady=(0, 4))
         self._form_row(grid, 5, "Connection", lambda p: ttk.Combobox(p, textvariable=self.v_loc, values=["office", "home"], state="readonly", width=14))
@@ -104,10 +106,11 @@ class EmployeePortal(PortalWindow):
         
         logger.info(f"[SIGNIN] Step 1 complete, proceeding to MFA (methods: {mfa_methods})")
         
-        if DEMO:
-            # Demo accounts are fake users with no real mailbox, phone or authenticator app: no extra verification
+        if DEMO or user_data.get("verification_exempt"):
+            # Demo accounts are fake users with no real mailbox, phone or authenticator app, and a production account
+            # that the administrator marked "verification_exempt" in the local users file: no extra verification
             # step; the password is checked and the request goes straight to the manager for approval
-            logger.info(f"[SIGNIN] Demo account {user}: skipping email/app verification")
+            logger.info(f"[SIGNIN] {'Demo' if DEMO else 'Verification-exempt'} account {user}: skipping email/app/face verification")
             self._finalize_signin()
         elif "totp" in mfa_methods:
             # Production mode: Show OTP delivery method choice before MFA
@@ -742,7 +745,7 @@ class EmployeePortal(PortalWindow):
         
         # Check if face recognition was required and completed
         face_required = os.environ.get("ZTNA_FACE_REQUIRED", "1") == "1"
-        if not DEMO and face_required and not self._face_ok:
+        if not DEMO and face_required and not self._face_ok and not USERS.get(self._mfa_user, {}).get("verification_exempt"):
             logger.error(f"[SIGNIN] BLOCKED: Face verification not completed for {self._mfa_user}")
             messagebox.showerror("Authentication Incomplete",
                                "Face verification must be completed before sign-in.\n\n"
