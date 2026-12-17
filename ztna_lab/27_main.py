@@ -3,6 +3,49 @@
 # defined in earlier parts are used here without imports. See ztna_lab/README.md.
 # pyright: reportUndefinedVariable=false
 
+def _show_mode_selector():
+    """
+    Show dialog to let user choose between demo and production mode.
+    Returns "demo", "production", or None if user cancels.
+    """
+    from pathlib import Path
+    
+    # Check if production config exists
+    prod_env_path = Path.cwd() / ".env.production"
+    if not prod_env_path.exists():
+        # No production setup, default to demo mode
+        return "demo"
+    
+    # Production config exists, show dialog
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        
+        # Create hidden root window for dialog
+        root = tk.Tk()
+        root.withdraw()  # Hide the window
+        root.attributes('-topmost', True)  # Bring dialog to front
+        
+        # Show choice dialog
+        result = messagebox.askyesno(
+            "ZTNA Mode Selection",
+            "Production configuration found (.env.production)\n\n"
+            "Yes = Production Mode\n"
+            "No = Demo Mode",
+            parent=root
+        )
+        
+        root.destroy()
+        
+        if result is None:
+            return None  # User cancelled
+        
+        return "production" if result else "demo"
+    except Exception as e:
+        # If dialog fails, default to demo
+        logger.warning(f"Failed to show mode selector dialog: {e}, defaulting to demo mode")
+        return "demo"
+
 def main(argv=None):
     global REQUESTED_MODE, DEMO
     argv = list(sys.argv[1:] if argv is None else argv)
