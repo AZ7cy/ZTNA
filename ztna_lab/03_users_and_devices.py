@@ -235,13 +235,16 @@ def _load_or_create_demo_users():
                 old_demo_password = not pwrec.get("kdf") or int(pwrec.get("n", 0) or 0) < SCRYPT_N
                 
                 # Rotate password if: account doesn't exist, old weak password, or rotation enabled
-                should_rotate = u not in data or (old_demo_password and not fixed_creds) or (rotate_always and not fixed_creds)
+                # ...or the account has no stored demo password yet, so the demo credentials window can always show one
+                should_rotate = (u not in data or (old_demo_password and not fixed_creds) or (rotate_always and not fixed_creds)
+                                 or "demo_password" not in data.get(u, {}))
                 
                 if should_rotate:
                     password = (u + "123") if fixed_creds else secrets.token_urlsafe(18)
                     # Add email address for email MFA
                     email = f"{u}@company.local"
-                    data[u]={"pw":_pw_record(password),"role":role,"totp":data.get(u,{}).get("totp",base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")),"email":email,"mfa_methods":["totp","email"]}
+                    # Demo only: the plaintext password is kept so the demo credentials window shows it on every launch
+                    data[u]={"pw":_pw_record(password),"role":role,"totp":data.get(u,{}).get("totp",base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")),"email":email,"mfa_methods":["totp","email"],"demo_password":password}
                     # Store plaintext password for demo mode display
                     DEMO_PLAINTEXT_PASSWORDS[u] = password
                     if not fixed_creds:
@@ -260,7 +263,7 @@ def _load_or_create_demo_users():
         for u,role in SEED_USERS:
             password = (u + "123") if fixed else secrets.token_urlsafe(18)
             email = f"{u}@company.local"
-            data[u]={"pw":_pw_record(password),"role":role,"totp":base64.b32encode(secrets.token_bytes(20)).decode().rstrip("="),"email":email,"mfa_methods":["totp","email"]}
+            data[u]={"pw":_pw_record(password),"role":role,"totp":base64.b32encode(secrets.token_bytes(20)).decode().rstrip("="),"email":email,"mfa_methods":["totp","email"],"demo_password":password}
             # Store plaintext password for demo mode display
             DEMO_PLAINTEXT_PASSWORDS[u] = password
             if not fixed:
