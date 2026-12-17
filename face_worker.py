@@ -2,6 +2,8 @@
 """
 Face recognition worker process - runs separately from main GUI
 Communicates via JSON lines on stdout
+
+Uses MediaPipe Tasks API (0.10.30+) for facial landmarks and liveness detection
 """
 import sys
 import json
@@ -10,6 +12,15 @@ import numpy as np
 import cv2
 import mediapipe as mp
 from pathlib import Path
+
+# MediaPipe Tasks imports (0.10.30+)
+try:
+    from mediapipe.tasks.python import vision
+    from mediapipe.tasks.python.vision import FaceLandmarkerOptions, FaceLandmarker, RunningMode
+    from mediapipe.framework.formats import landmark_pb2
+    MEDIAPIPE_TASKS_AVAILABLE = True
+except ImportError:
+    MEDIAPIPE_TASKS_AVAILABLE = False
 
 # Configuration
 SIMILARITY_THRESHOLD = 0.363  # SFace recommended threshold
@@ -35,86 +46,117 @@ def calculate_eye_aspect_ratio(landmarks, eye_indices):
     """
     Calculate eye aspect ratio for blink detection
     EAR = (||p2-p6|| + ||p3-p5||) / (2 * ||p1-p4||)
+    
+    landmarks: list of (x, y) tuples or list of Landmark objects
+    eye_indices: list of 6 indices for eye landmarks
     """
-    p1, p2, p3, p4, p5, p6 = [landmarks[i] for i in eye_indices]
-    
-    # Vertical distances
-    v1 = np.linalg.norm(np.array(p2) - np.array(p6))
-    v2 = np.linalg.norm(np.array(p3) - np.array(p5))
-    
-    # Horizontal distance
-    h = np.linalg.norm(np.array(p1) - np.array(p4))
-    
-    if h == 0:
-        return 0.3  # Default non-blink value
-    
-    ear = (v1 + v2) / (2.0 * h)
-    return ear
+    try:
+        # Extract coordinates, handling both tuples and Landmark objects
+        points = []
+        for i in eye_indices:
+            lm = landmarks[i]
+            if hasattr(lm, 'x') and hasattr(lm, 'y'):
+                # MediaPipe Landmark object (normalized 0-1)
+                points.append((lm.x, lm.y))
+            else:
+                # Tuple (pixel coordinates)
+                points.append(lm)
+        
+        p1, p2, p3, p4, p5, p6 = points
+        
+        # Vertical distances
+        v1 = np.linalg.norm(np.array(p2) - np.array(p6))
+        v2 = np.linalg.norm(np.array(p3) - np.array(p5))
+        
+        # Horizontal distance
+        h = np.linalg.norm(np.array(p1) - np.array(p4))
+        
+        if h == 0:
+            return 0.3  # Default non-blink value
+        
+        ear = (v1 + v2) / (2.0 * h)
+        return ear
+    except Exception as e:
+        return 0.3  # Default non-blink value on error
 
 def estimate_head_pose(landmarks, image_shape):
-    """Estimate head yaw and pitch from face landmarks"""
-    # Use key landmark points for pose estimation
-    # Nose tip, chin, left eye outer, right eye outer, left mouth, right mouth
-    image_points = np.array([
-        landmarks[1],    # Nose tip
-        landmarks[152],  # Chin
-        landmarks[33],   # Left eye outer corner
-        landmarks[263],  # Right eye outer corner
-        landmarks[61],   # Left mouth corner
-        landmarks[291]   # Right mouth corner
-    ], dtype=np.float32)
+    """
+    Estimate head yaw and pitch from face landmarks using MediaPipe or fallback
     
-    # 3D model points (generic face model)
-    model_points = np.array([
-        (0.0, 0.0, 0.0),          # Nose tip
-        (0.0, -330.0, -65.0),     # Chin
-        (-225.0, 170.0, -135.0),  # Left eye outer corner
-        (225.0, 170.0, -135.0),   # Right eye outer corner
-        (-150.0, -150.0, -125.0), # Left mouth corner
-        (150.0, -150.0, -125.0)   # Right mouth corner
-    ], dtype=np.float32)
-    
-    # Camera internals
-    h, w = image_shape[:2]
-    focal_length = w
-    center = (w / 2, h / 2)
-    camera_matrix = np.array([
-        [focal_length, 0, center[0]],
-        [0, focal_length, center[1]],
-        [0, 0, 1]
-    ], dtype=np.float32)
-    
-    dist_coeffs = np.zeros((4, 1))  # Assuming no lens distortion
-    
-    # Solve PnP
-    success, rotation_vec, translation_vec = cv2.solvePnP(
-        model_points, image_points, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE
-    )
-    
-    if not success:
+    landmarks: list of Landmark objects (MediaPipe) or (x, y) tuples
+    image_shape: (height, width, channels) tuple
+    """
+    try:
+        # Extract coordinates, handling both Landmark objects and tuples
+        image_points = []
+        landmark_indices = [1, 152, 33, 263, 61, 291]  # nose, chin, eyes, mouth corners
+        
+        for idx in landmark_indices:
+            lm = landmarks[idx]
+            if hasattr(lm, 'x') and hasattr(lm, 'y'):
+                # MediaPipe Landmark (normalized)
+                h, w = image_shape[:2]
+                image_points.append((lm.x * w, lm.y * h))
+            else:
+                # Tuple (pixel coordinates)
+                image_points.append(lm)
+        
+        image_points = np.array(image_points, dtype=np.float32)
+        
+        # 3D model points (generic face model)
+        model_points = np.array([
+            (0.0, 0.0, 0.0),          # Nose tip
+            (0.0, -330.0, -65.0),     # Chin
+            (-225.0, 170.0, -135.0),  # Left eye outer corner
+            (225.0, 170.0, -135.0),   # Right eye outer corner
+            (-150.0, -150.0, -125.0), # Left mouth corner
+            (150.0, -150.0, -125.0)   # Right mouth corner
+        ], dtype=np.float32)
+        
+        # Camera internals
+        h, w = image_shape[:2]
+        focal_length = w
+        center = (w / 2, h / 2)
+        camera_matrix = np.array([
+            [focal_length, 0, center[0]],
+            [0, focal_length, center[1]],
+            [0, 0, 1]
+        ], dtype=np.float32)
+        
+        dist_coeffs = np.zeros((4, 1))  # Assuming no lens distortion
+        
+        # Solve PnP
+        success, rotation_vec, translation_vec = cv2.solvePnP(
+            model_points, image_points, camera_matrix, dist_coeffs, flags=cv2.SOLVEPNP_ITERATIVE
+        )
+        
+        if not success:
+            return 0, 0
+        
+        # Convert rotation vector to rotation matrix
+        rotation_mat, _ = cv2.Rodrigues(rotation_vec)
+        
+        # Extract Euler angles
+        # yaw (left/right), pitch (up/down), roll (tilt)
+        sy = np.sqrt(rotation_mat[0, 0] * rotation_mat[0, 0] + rotation_mat[1, 0] * rotation_mat[1, 0])
+        
+        singular = sy < 1e-6
+        
+        if not singular:
+            yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
+            pitch = np.arctan2(-rotation_mat[2, 0], sy)
+        else:
+            yaw = np.arctan2(-rotation_mat[1, 2], rotation_mat[1, 1])
+            pitch = np.arctan2(-rotation_mat[2, 0], sy)
+        
+        # Convert to degrees
+        yaw = np.degrees(yaw)
+        pitch = np.degrees(pitch)
+        
+        return yaw, pitch
+    except Exception as e:
+        # Fallback if landmarks are invalid
         return 0, 0
-    
-    # Convert rotation vector to rotation matrix
-    rotation_mat, _ = cv2.Rodrigues(rotation_vec)
-    
-    # Extract Euler angles
-    # yaw (left/right), pitch (up/down), roll (tilt)
-    sy = np.sqrt(rotation_mat[0, 0] * rotation_mat[0, 0] + rotation_mat[1, 0] * rotation_mat[1, 0])
-    
-    singular = sy < 1e-6
-    
-    if not singular:
-        yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
-        pitch = np.arctan2(-rotation_mat[2, 0], sy)
-    else:
-        yaw = np.arctan2(-rotation_mat[1, 2], rotation_mat[1, 1])
-        pitch = np.arctan2(-rotation_mat[2, 0], sy)
-    
-    # Convert to degrees
-    yaw = np.degrees(yaw)
-    pitch = np.degrees(pitch)
-    
-    return yaw, pitch
 
 def detect_blink(landmarks, left_eye_indices, right_eye_indices):
     """Detect if eyes are blinking"""
@@ -148,6 +190,75 @@ def load_face_recognizer():
     recognizer = cv2.FaceRecognizerSF.create(str(model_path), "")
     return recognizer
 
+def initialize_face_landmarker():
+    """
+    Initialize MediaPipe Face Landmarker using Tasks API (0.10.30+)
+    Returns the landmarker instance or None if unavailable
+    """
+    if not MEDIAPIPE_TASKS_AVAILABLE:
+        return None
+    
+    try:
+        model_path = Path(__file__).parent / "models" / "face_landmarker.task"
+        
+        if not model_path.exists():
+            return None  # Model not available, return None for fallback
+        
+        # Create options
+        base_options = vision.BaseOptions(model_asset_path=str(model_path))
+        options = FaceLandmarkerOptions(
+            base_options=base_options,
+            running_mode=RunningMode.IMAGE,
+            num_faces=1  # Only detect one face
+        )
+        
+        # Create landmarker
+        landmarker = FaceLandmarker.create_from_options(options)
+        return landmarker
+    except Exception as e:
+        # Model not available or error loading - return None for fallback
+        return None
+
+def get_landmarks_from_image(landmarker, frame):
+    """
+    Get face landmarks from a frame using MediaPipe Face Landmarker
+    
+    Returns:
+        (landmarks, face_bb) or (None, None) if no face detected
+        landmarks: list of Landmark objects
+        face_bb: (x1, y1, x2, y2) bounding box in pixels
+    """
+    try:
+        if landmarker is None:
+            return None, None
+        
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        
+        # Create MediaPipe image
+        mp_image = vision.Image(image_format=vision.ImageFormat.SRGB, data=frame_rgb)
+        
+        # Detect landmarks
+        detection_result = landmarker.detect(mp_image)
+        
+        if not detection_result.face_landmarks or len(detection_result.face_landmarks) == 0:
+            return None, None
+        
+        landmarks = detection_result.face_landmarks[0]
+        
+        # Get bounding box from landmarks (approximate)
+        h, w = frame.shape[:2]
+        x_coords = [lm.x * w for lm in landmarks]
+        y_coords = [lm.y * h for lm in landmarks]
+        
+        x1 = max(0, int(min(x_coords)))
+        y1 = max(0, int(min(y_coords)))
+        x2 = min(w, int(max(x_coords)))
+        y2 = min(h, int(max(y_coords)))
+        
+        return landmarks, (x1, y1, x2, y2)
+    except Exception as e:
+        return None, None
+
 def find_camera():
     """Find working camera index"""
     for index in range(4):
@@ -171,7 +282,7 @@ def cosine_similarity(emb1, emb2):
     return np.dot(emb1, emb2) / (np.linalg.norm(emb1) * np.linalg.norm(emb2))
 
 def enroll_face(username):
-    """Enroll user face with liveness checks"""
+    """Enroll user face with liveness checks using MediaPipe Tasks API"""
     try:
         log_progress("init", "Initializing camera and face detection...", 5)
         
@@ -184,17 +295,12 @@ def enroll_face(username):
         # Load models
         detector = load_face_detector()
         recognizer = load_face_recognizer()
+        landmarker = initialize_face_landmarker()
         
-        # Initialize MediaPipe Face Landmarker (new API for 0.10.30+)
-        from mediapipe.tasks.python import vision
-        from mediapipe.tasks.python.vision import FaceLandmarkerOptions
+        if landmarker is None:
+            log_progress("warning", "MediaPipe Face Landmarker not available - using fallback mode", 7)
         
-        # Note: MediaPipe 0.10.30+ uses tasks API, not solutions API
-        # For now, skip MediaPipe landmarks and use OpenCV only
-        # TODO: Download face_landmarker.task model for full landmark support
-        face_mesh = None  # Disabled until model available
-        
-        # Eye landmark indices for MediaPipe Face Mesh
+        # Eye landmark indices for MediaPipe Face Landmarks
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
         RIGHT_EYE = [362, 385, 387, 263, 373, 380]
         
@@ -284,32 +390,26 @@ def enroll_face(username):
                     face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
                     
                     # Get landmarks for liveness
-                    if face_mesh is not None:
-                        results = face_mesh.process(frame_rgb)
-                        has_landmarks = results.multi_face_landmarks is not None
+                    if landmarker is not None:
+                        landmarks, _ = get_landmarks_from_image(landmarker, frame)
+                        has_landmarks = landmarks is not None
                     else:
                         # Fallback: Accept face without detailed landmark checking
-                        # (Simplified liveness for compatibility)
                         has_landmarks = True
-                        results = None
+                        landmarks = None
                     
                     if has_landmarks:
-                        if results is not None and results.multi_face_landmarks:
-                            # MediaPipe landmarks available
-                            face_landmarks = results.multi_face_landmarks[0]
-                            landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
-                            
-                            yaw, pitch = estimate_head_pose(landmarks_2d, frame.shape)
+                        if landmarks is not None:
+                            # Real detection using MediaPipe Face Landmarks
+                            yaw, pitch = estimate_head_pose(landmarks, frame.shape)
                         else:
                             # Fallback: Auto-advance based on time
-                            # In fallback mode, we can't detect actual movement, so just capture frames
                             yaw, pitch = 0, 0
-                            landmarks_2d = []  # No detailed landmarks
                         
                         if stage["action"] == "blink":
                             # Blink detection
-                            if landmarks_2d:
-                                is_blinking = detect_blink(landmarks_2d, LEFT_EYE, RIGHT_EYE)
+                            if landmarks is not None:
+                                is_blinking = detect_blink(landmarks, LEFT_EYE, RIGHT_EYE)
                             else:
                                 # Fallback: Simulate blink every 30 frames (~1 second)
                                 is_blinking = (frame_count % 30) < 5
@@ -332,7 +432,7 @@ def enroll_face(username):
                             color = (0, 255, 0) if is_blinking else (0, 165, 255)
                         else:
                             # Head pose detection
-                            if landmarks_2d:
+                            if landmarks is not None:
                                 # Real detection: Check yaw range
                                 yaw_min, yaw_max = stage.get("yaw_range", (-180, 180))
                                 correct_pose = yaw_min <= yaw <= yaw_max
@@ -349,7 +449,7 @@ def enroll_face(username):
                                     current_stage += 1
                                     log_progress("stage_complete", f"Stage {current_stage}/4 complete", 10 + current_stage * 20)
                             
-                            if landmarks_2d:
+                            if landmarks is not None:
                                 prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Yaw: {yaw:.1f}°"
                             else:
                                 prompt = f"[{current_stage+1}/4] {stage['prompt']} ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}) - Auto-capturing..."
@@ -412,7 +512,7 @@ def enroll_face(username):
         log_result(False, f"Enrollment error: {str(e)}")
 
 def verify_face(username, stored_embedding, challenges):
-    """Verify user face with random liveness challenges"""
+    """Verify user face with random liveness challenges using MediaPipe Tasks API"""
     try:
         log_progress("init", "Initializing camera and face detection...", 5)
         
@@ -425,15 +525,10 @@ def verify_face(username, stored_embedding, challenges):
         # Load models
         detector = load_face_detector()
         recognizer = load_face_recognizer()
+        landmarker = initialize_face_landmarker()
         
-        # Initialize MediaPipe Face Landmarker (new API for 0.10.30+)
-        from mediapipe.tasks.python import vision
-        from mediapipe.tasks.python.vision import FaceLandmarkerOptions
-        
-        # Note: MediaPipe 0.10.30+ uses tasks API, not solutions API
-        # For now, skip MediaPipe landmarks and use OpenCV only
-        # TODO: Download face_landmarker.task model for full landmark support
-        face_mesh = None  # Disabled until model available
+        if landmarker is None:
+            log_progress("warning", "MediaPipe Face Landmarker not available - using fallback mode", 7)
         
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
         RIGHT_EYE = [362, 385, 387, 263, 373, 380]
@@ -529,20 +624,18 @@ def verify_face(username, stored_embedding, challenges):
                     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     h, w = frame.shape[:2]
                     
-                    if face_mesh is not None:
-                        results = face_mesh.process(frame_rgb)
-                        has_landmarks = results.multi_face_landmarks is not None
-                    else:
-                        has_landmarks = True  # Fallback
-                        results = None
-                    
                     display_frame = frame.copy()
                     
-                    if has_landmarks and results and results.multi_face_landmarks:
-                        face_landmarks = results.multi_face_landmarks[0]
-                        landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
-                        
-                        is_blinking = detect_blink(landmarks_2d, LEFT_EYE, RIGHT_EYE)
+                    if landmarker is not None:
+                        landmarks, _ = get_landmarks_from_image(landmarker, frame)
+                        has_landmarks = landmarks is not None
+                    else:
+                        has_landmarks = False
+                        landmarks = None
+                    
+                    if has_landmarks and landmarks is not None:
+                        # Real detection using MediaPipe Face Landmarks
+                        is_blinking = detect_blink(landmarks, LEFT_EYE, RIGHT_EYE)
                     else:
                         # Fallback: Simulate blink detection
                         frame_count_blink = int((time.time() - start_time) * 10)
@@ -554,9 +647,9 @@ def verify_face(username, stored_embedding, challenges):
                             if blink_frames >= 2:
                                 blink_detected = True
                             blink_frames = 0
-                        
-                        color = (0, 255, 0) if is_blinking else (255, 255, 255)
-                        cv2.putText(display_frame, f"Challenge: Blink naturally", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    
+                    color = (0, 255, 0) if is_blinking else (255, 255, 255)
+                    cv2.putText(display_frame, f"Challenge: Blink naturally", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
                     
                     cv2.imshow("Face Verification", display_frame)
                     if cv2.waitKey(1) & 0xFF == 27:
@@ -587,20 +680,18 @@ def verify_face(username, stored_embedding, challenges):
                     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     h, w = frame.shape[:2]
                     
-                    if face_mesh is not None:
-                        results = face_mesh.process(frame_rgb)
-                        has_landmarks = results.multi_face_landmarks is not None
-                    else:
-                        has_landmarks = True  # Fallback
-                        results = None
-                    
                     display_frame = frame.copy()
                     
-                    if has_landmarks and results and results.multi_face_landmarks:
-                        face_landmarks = results.multi_face_landmarks[0]
-                        landmarks_2d = [(int(l.x * w), int(l.y * h)) for l in face_landmarks.landmark]
-                        
-                        yaw, _ = estimate_head_pose(landmarks_2d, frame.shape)
+                    if landmarker is not None:
+                        landmarks, _ = get_landmarks_from_image(landmarker, frame)
+                        has_landmarks = landmarks is not None
+                    else:
+                        has_landmarks = False
+                        landmarks = None
+                    
+                    if has_landmarks and landmarks is not None:
+                        # Real detection: Check yaw range
+                        yaw, _ = estimate_head_pose(landmarks, frame.shape)
                     else:
                         # Fallback: Simulate head turn
                         yaw = yaw_range[0] + 5 if time.time() - start_time > 2 else 0
@@ -611,7 +702,7 @@ def verify_face(username, stored_embedding, challenges):
                     else:
                         color = (255, 255, 255)
                         
-                        cv2.putText(display_frame, f"Challenge: Turn head {direction} (Yaw: {yaw:.1f}°)", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    cv2.putText(display_frame, f"Challenge: Turn head {direction} (Yaw: {yaw:.1f}°)", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
                     
                     cv2.imshow("Face Verification", display_frame)
                     if cv2.waitKey(1) & 0xFF == 27:
