@@ -19,20 +19,9 @@ if not exist .env.production (
 echo Loading production configuration from .env.production...
 echo.
 
-REM Load production environment variables
-for /f "usebackq tokens=1,2 delims==" %%a in (".env.production") do (
-    REM Skip comments and empty lines
-    echo %%a | findstr /r "^#" >nul
-    if errorlevel 1 (
-        if not "%%a"=="" (
-            set %%a=%%b
-        )
-    )
-)
-
 echo Production mode configured:
 echo   - Real user authentication
-echo   - Network-ready (bind: %ZTNA_HOST%:%ZTNA_PORT%)
+echo   - Network-ready
 echo   - Secure key management
 echo   - Full audit logging
 echo.
@@ -40,5 +29,5 @@ echo WARNING: Ensure firewall rules are properly configured!
 echo.
 pause
 
-python ztna.py server
+python ztna.py gui
 pause

@@ -24,6 +24,7 @@ Environment Variables:
 
 import asyncio
 import websockets
+import websockets.sync.client
 import threading
 import json
 from typing import Set

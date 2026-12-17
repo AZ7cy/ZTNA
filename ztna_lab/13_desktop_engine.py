@@ -59,7 +59,7 @@ class DesktopZTNA:
             return
         
         shift = user_data.get("shift", "normal")
-        current_hour = datetime.datetime.now().hour
+        current_hour = datetime.now().hour
         
         # Define shift hours
         shift_hours = {
@@ -84,7 +84,7 @@ class DesktopZTNA:
         if violation:
             # Send alert to manager
             shift_names = {"normal": "Normal (9 AM - 5 PM)", "day": "Day (6 AM - 2 PM)", "night": "Night (10 PM - 6 AM)"}
-            current_time = datetime.datetime.now().strftime("%I:%M %p")
+            current_time = datetime.now().strftime("%I:%M %p")
             
             try:
                 name = f"{user_data.get('first_name', '')} {user_data.get('last_name', '')}".strip() or user

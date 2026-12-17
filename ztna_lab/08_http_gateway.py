@@ -107,7 +107,7 @@ class H(BaseHTTPRequestHandler):
                 
                 # Send alert for failed manager login with EMAIL/SMS notifications
                 try:
-                    current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+                    current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
                     ip_address = self.real_ip()
                     fail_count = len([t for t in MANAGER_LOGIN_FAILS if now - t < 60])
                     details = (f"[FAILED] Manager console login attempt.\n"
@@ -132,7 +132,7 @@ class H(BaseHTTPRequestHandler):
         
         # Send alert notification for manager login with EMAIL/SMS notifications
         try:
-            current_time = datetime.datetime.now().strftime("%I:%M %p on %B %d, %Y")
+            current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
             ip_address = self.real_ip()
             details = (f"[SUCCESS] Manager console login successful.\n"
                       f"Username: {expected_user}\n"

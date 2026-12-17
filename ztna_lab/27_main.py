@@ -126,7 +126,6 @@ def main(argv=None):
                 logger.error(f"  Current working directory: {os.getcwd()}")
                 
             os.environ["ZTNA_DEMO"] = "0"
-            os.environ["ZTNA_DEMO_OTP"] = "1"  # Enable OTP helper for local production testing
             os.environ.setdefault("ZTNA_DATA_DIR", "production_data")
 
     init_runtime(mode)

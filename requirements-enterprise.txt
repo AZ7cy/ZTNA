@@ -11,11 +11,14 @@ cryptography>=42.0
 # Extended MFA and alert notifications
 twilio>=9.0.0
 pillow>=10.0.0
-# Cross-device real-time GUI notifications
+
+# Cross-device real-time GUI notifications (required for multi-device support)
 websockets>=11.0
 
-# Windows Hello facial recognition (no additional dependencies - built into Windows)
-# Note: Facial recognition uses Windows Hello API (Windows 10/11 only)
+# Real facial recognition with liveness detection
+opencv-python>=4.8.0
+numpy>=1.24.0
+mediapipe>=0.10.0
 
 # Configuration management
 python-dotenv>=1.0.0
