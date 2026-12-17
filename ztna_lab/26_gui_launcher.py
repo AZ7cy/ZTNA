@@ -230,7 +230,7 @@ class App(_PortalUI, tk.Tk):
             else:
                 logger.warning(f"Logo file not found in any of these paths: {possible_paths}")
                 print("[WARNING] Logo file ztna_gui_logo.png not found")
-                print(f"   Searched: {base_dir}/assets/ztna_gui_logo.png")
+                print(f"   Searched paths ({len(possible_paths)} total):")
                 
         except ImportError as e:
             logger.error(f"PIL/Pillow not installed: {e}")

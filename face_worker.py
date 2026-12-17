@@ -17,16 +17,35 @@ import mediapipe as mp
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load environment variables from .env.mediapipe
-load_dotenv('.env.mediapipe')
+# Load environment variables from .env.mediapipe (try multiple paths)
+_env_files_to_try = [
+    '.env.mediapipe',
+    'ztna_files/.env.mediapipe',
+    Path(__file__).parent / '.env.mediapipe',
+]
+
+for env_file in _env_files_to_try:
+    try:
+        if Path(env_file).exists():
+            load_dotenv(str(env_file))
+            break
+    except Exception:
+        pass
 
 # MediaPipe Tasks imports (0.10.30+)
 try:
+    import mediapipe as mp
     from mediapipe.tasks.python import vision
-    from mediapipe.tasks.python.vision import FaceLandmarkerOptions, FaceLandmarker, RunningMode
-    from mediapipe.framework.formats import landmark_pb2
+    from mediapipe.tasks import python as mp_tasks
+    # Correct import paths for mediapipe 0.10.33+
+    BaseOptions = mp.tasks.BaseOptions
+    Image = mp.Image
+    ImageFormat = mp.ImageFormat
+    FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
+    FaceLandmarker = mp.tasks.vision.FaceLandmarker
+    RunningMode = mp.tasks.vision.RunningMode
     MEDIAPIPE_TASKS_AVAILABLE = True
-except ImportError:
+except (ImportError, AttributeError):
     MEDIAPIPE_TASKS_AVAILABLE = False
 
 # Configuration - Load from environment variables with defaults
@@ -223,8 +242,8 @@ def initialize_face_landmarker():
         if not model_path.exists():
             return None  # Model not available, return None for fallback
         
-        # Create options
-        base_options = vision.BaseOptions(model_asset_path=str(model_path))
+        # Create options using correct API (mp.tasks not vision)
+        base_options = BaseOptions(model_asset_path=str(model_path))
         options = FaceLandmarkerOptions(
             base_options=base_options,
             running_mode=RunningMode.IMAGE,
@@ -255,8 +274,8 @@ def get_landmarks_from_image(landmarker, frame):
         
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         
-        # Create MediaPipe image
-        mp_image = vision.Image(image_format=vision.ImageFormat.SRGB, data=frame_rgb)
+        # Create MediaPipe image using correct API
+        mp_image = Image(image_format=ImageFormat.SRGB, data=frame_rgb)
         
         # Detect landmarks
         detection_result = landmarker.detect(mp_image)
@@ -338,14 +357,18 @@ def enroll_face(username):
         landmarker = initialize_face_landmarker()
         
         if landmarker is None:
-            log_progress("warning", "MediaPipe Face Landmarker not available - using fallback mode", 7)
+            # Fallback mode: Check if explicitly allowed
+            allow_fallback = os.environ.get('ZTNA_FACE_FALLBACK_ALLOW', '0') == '1'
+            if not allow_fallback:
+                log_result(False, "Face verification unavailable: MediaPipe landmarker not loaded. Set ZTNA_FACE_FALLBACK_ALLOW=1 to allow simulation mode (less secure).")
+                return
+            # Log warning at WARNING level so it's visible
+            logger.warning("FACE ENROLLMENT USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY")
+            log_progress("warning", "FALLBACK MODE: Face detection simulated. This is not secure for production!", 7)
         
         # Eye landmark indices for MediaPipe Face Landmarks
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
         RIGHT_EYE = [362, 385, 387, 263, 373, 380]
-        
-        # Open camera
-        cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         
@@ -568,7 +591,14 @@ def verify_face(username, stored_embedding, challenges):
         landmarker = initialize_face_landmarker()
         
         if landmarker is None:
-            log_progress("warning", "MediaPipe Face Landmarker not available - using fallback mode", 7)
+            # Fallback mode: Check if explicitly allowed
+            allow_fallback = os.environ.get('ZTNA_FACE_FALLBACK_ALLOW', '0') == '1'
+            if not allow_fallback:
+                log_result(False, "Face verification unavailable: MediaPipe landmarker not loaded. Set ZTNA_FACE_FALLBACK_ALLOW=1 to allow simulation mode (less secure).")
+                return
+            # Log warning at WARNING level so it's visible
+            logger.warning("FACE VERIFICATION USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY")
+            log_progress("warning", "FALLBACK MODE: Face detection simulated. This is not secure for production!", 7)
         
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
         RIGHT_EYE = [362, 385, 387, 263, 373, 380]

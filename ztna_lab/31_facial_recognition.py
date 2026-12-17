@@ -114,12 +114,21 @@ def _save_face_templates():
     Path(templates_path).parent.mkdir(parents=True, exist_ok=True)
     
     encrypted_data = {}
+    encryption_errors = []
     with FACE_ENROLLMENT_LOCK:
         for username, template in FACE_ENROLLMENTS.items():
             try:
                 encrypted_data[username] = _encrypt_template(template)
             except Exception as e:
                 logger.error(f"Failed to encrypt template for {username}: {e}")
+                encryption_errors.append((username, str(e)))
+    
+    # If there were encryption errors, do NOT overwrite the file
+    if encryption_errors:
+        logger.error(f"Refusing to save face templates: {len(encryption_errors)} encryption error(s)")
+        for username, error in encryption_errors:
+            logger.error(f"  - {username}: {error}")
+        raise RuntimeError(f"Failed to encrypt {len(encryption_errors)} face template(s) - file not updated")
     
     _atomic_json_replace(templates_path, encrypted_data)
 
