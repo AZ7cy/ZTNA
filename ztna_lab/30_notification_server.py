@@ -44,8 +44,10 @@ def _get_notification_config():
         'port': int(os.environ.get('ZTNA_NOTIFICATION_SERVER_PORT', '7781')),
     }
 
-async def _notification_handler(websocket, path):
+async def _notification_handler(websocket):
     """Handle a new WebSocket client connection"""
+    # In newer websockets versions, path is not passed as argument
+    # but can be accessed via websocket.request.path if needed
     client_id = f"{websocket.remote_address[0]}:{websocket.remote_address[1]}"
     logger.info(f"Notification client connected: {client_id}")
     
