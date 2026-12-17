@@ -369,7 +369,8 @@ class ManagerPortal(PortalWindow):
         self.dev_tree = tree; self._dev_sig = None
         if DEMO: tree.bind("<Button-1>", self._device_click)
 
-    def _tab_policies(self):
+    # Unused: the later _tab_policies definition below builds the Policies tab.
+    def _tab_policies_unused(self):
         t = self._tab("Policies")
         right = Panel(t, "Edit policy", padding=16); right.pack(side="right", fill="y", padx=(14, 0))
         left = ttk.Frame(t); left.pack(side="left", fill="both", expand=True)

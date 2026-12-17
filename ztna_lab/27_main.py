@@ -3,47 +3,17 @@
 # defined in earlier parts are used here without imports. See ztna_lab/README.md.
 # pyright: reportUndefinedVariable=false
 
-def _show_mode_selector():
+def _auto_detect_mode():
     """
-    Show dialog to let user choose between demo and production mode.
-    Returns "demo", "production", or None if user cancels.
+    Auto-detect which mode to run based on config files.
+    .env.production exists → PRODUCTION
+    Only .env exists → DEMO
     """
-    from pathlib import Path
+    import os
     
-    # Check if production config exists
-    prod_env_path = Path.cwd() / ".env.production"
-    if not prod_env_path.exists():
-        # No production setup, default to demo mode
-        return "demo"
-    
-    # Production config exists, show dialog
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-        
-        # Create hidden root window for dialog
-        root = tk.Tk()
-        root.withdraw()  # Hide the window
-        root.attributes('-topmost', True)  # Bring dialog to front
-        
-        # Show choice dialog
-        result = messagebox.askyesno(
-            "ZTNA Mode Selection",
-            "Production configuration found (.env.production)\n\n"
-            "Yes = Production Mode\n"
-            "No = Demo Mode",
-            parent=root
-        )
-        
-        root.destroy()
-        
-        if result is None:
-            return None  # User cancelled
-        
-        return "production" if result else "demo"
-    except Exception as e:
-        # If dialog fails, default to demo
-        logger.warning(f"Failed to show mode selector dialog: {e}, defaulting to demo mode")
+    if os.path.isfile(".env.production"):
+        return "production"
+    else:
         return "demo"
 
 def main(argv=None):
@@ -63,62 +33,46 @@ def main(argv=None):
 
     REQUESTED_MODE = mode
     _configure_logging()
-    if mode == "probe":
-        return run_probe(argv[1:])
-    if mode == "dns":
-        return run_dns_cli(argv[1:])
-    if mode == "cli":
-        return run_admin_cli(argv[1:])
-    if mode == "systemd":
-        return print_systemd_unit(argv[1:])
-
-    # GUI checks happen before init_runtime(): a missing Tk package or display
-    # must not create databases, audit files, or other persistent state.
+    
+    # GUI mode: the launcher script or the mode selector dialog chooses demo or production
     if mode == "gui":
         if ttk is None or messagebox is None:
             raise SystemExit("tkinter is not available (install python3-tk)")
-
-        # Show mode selector UNLESS ZTNA_SKIP_MODE_SELECTOR is set
-        # This allows batch files to run demo/production mode directly
-        if os.environ.get("ZTNA_SKIP_MODE_SELECTOR") == "1":
-            selected_mode = "demo" if os.environ.get("ZTNA_DEMO") == "1" else "production"
-            logger.info(f"Mode selector skipped (ZTNA_SKIP_MODE_SELECTOR=1), using: {selected_mode}")
-        else:
-            selected_mode = _show_mode_selector()
-            logger.info(f"Mode selector returned: {selected_mode}")
         
-        if selected_mode is None:
-            logger.info("User cancelled, exiting")
-            return 0  # User cancelled
+        # Program folder (ztna_files): config and data paths resolve here, not in the launch folder
+        program_dir = Path(__file__).resolve().parent
+        
+        if os.environ.get("ZTNA_SKIP_MODE_SELECTOR") == "1" and "ZTNA_DEMO" in os.environ:
+            # Launcher script (START_DEMO.bat / START_PRODUCTION_GUI.bat) chose the mode;
+            # keep its ZTNA_DEMO and ZTNA_DATA_DIR
+            selected_mode = "demo" if os.environ["ZTNA_DEMO"] == "1" else "production"
+            logger.info(f"Mode set by launcher script: {selected_mode}")
+        else:
+            # Clear any pre-existing settings
+            os.environ.pop("ZTNA_DEMO", None)
+            os.environ.pop("ZTNA_DATA_DIR", None)
+            
+            # Ask the user which mode to start
+            selected_mode = _show_mode_selector()
+            if selected_mode is None:
+                logger.info("Mode selection cancelled; exiting without starting ZTNA")
+                return 0
+            logger.info(f"Selected mode: {selected_mode}")
         
         # Configure environment based on selected mode
         if selected_mode == "demo":
             logger.info("Configuring DEMO mode environment")
             os.environ["ZTNA_DEMO"] = "1"
             os.environ["ZTNA_DEMO_OTP"] = "1"
-            os.environ["ZTNA_DATA_DIR"] = "desktop_data_gui"
+            os.environ.setdefault("ZTNA_DATA_DIR", "desktop_data_gui")
             # Demo accounts require cryptography for TOTP encryption
             if not _cryptography_available():
                 raise SystemExit(f"The desktop GUI cannot start: {CRYPTOGRAPHY_MISSING}")
         else:  # production
             logger.info("Configuring PRODUCTION mode environment")
             
-            # Load production environment from .env.production
-            # Try multiple possible locations for the .env.production file
-            possible_paths = []
-            
-            # Strategy 1: If __file__ is available, go up from ztna_lab/ to ztna_files/
-            if '__file__' in globals():
-                possible_paths.append(Path(__file__).parent.parent / ".env.production")
-            
-            # Strategy 2: Current working directory
-            possible_paths.append(Path.cwd() / ".env.production")
-            
-            # Strategy 3: If running from parent directory, look in ztna_files/
-            possible_paths.append(Path.cwd() / "ztna_files" / ".env.production")
-            
-            # Strategy 4: Relative path
-            possible_paths.append(Path(".env.production"))
+            # Load production environment from .env.production in the program folder only
+            possible_paths = [program_dir / ".env.production"]
             
             # Find the first existing .env.production file
             prod_env_file = None
@@ -175,6 +129,21 @@ def main(argv=None):
                 
             os.environ["ZTNA_DEMO"] = "0"
             os.environ.setdefault("ZTNA_DATA_DIR", "production_data")
+        
+        # Resolve relative data paths against the program folder, not the launch folder
+        for key in ("ZTNA_DATA_DIR", "ZTNA_AUDIT_EXTERNAL_ANCHOR_FILE"):
+            value = os.environ.get(key)
+            if value and not os.path.isabs(value):
+                os.environ[key] = str(program_dir / value)
+    
+    if mode == "probe":
+        return run_probe(argv[1:])
+    if mode == "dns":
+        return run_dns_cli(argv[1:])
+    if mode == "cli":
+        return run_admin_cli(argv[1:])
+    if mode == "systemd":
+        return print_systemd_unit(argv[1:])
 
     init_runtime(mode)
     

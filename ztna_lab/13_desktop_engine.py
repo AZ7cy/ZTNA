@@ -28,7 +28,14 @@ class DesktopZTNA:
         note_fail(user,ip)
         self._audit(user=user, device=device, resource="login", decision="DENY", reasons=["authentication failed"])
         n=recent_fails(user,ip)
-        if n>=3 and user in USERS: db_alert_once("HIGH","BRUTE_FORCE_SUSPECTED",user,device,f"{n} recent failed authentication attempts",window=30.0)
+        if n>=3 and user in USERS: 
+            db_alert_once("HIGH","BRUTE_FORCE_SUSPECTED",user,device,f"{n} recent failed authentication attempts",window=30.0)
+            # Send email/SMS alert for 3+ failed attempts
+            try:
+                details = f"[FAILED] Employee desktop login attempt failed.\nUsername: {user}\nDevice: {device}\nIP: {ip}\nRecent failures: {n} in last 10 minutes"
+                alert_manager_immediately("HIGH", "FAILED_LOGIN", user, device, details)
+            except Exception as e:
+                logger.error(f"Failed to send desktop login alert: {e}")
         return False, "Authentication failed"
 
     def _authenticate(self, user, password, otp, device):

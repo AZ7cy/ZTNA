@@ -1,3 +1,4 @@
+import os
 # Part 28 of ztna.py - Extended MFA: Email verification and biometric authentication.
 # Not a standalone module: ztna.py runs every part in order in one shared namespace, so names
 # defined in earlier parts are used here without imports. See ztna_lab/README.md.
@@ -377,6 +378,13 @@ Do not share this code with anyone.
         return False
 
 
+def _e164_phone(phone):
+    """Number to send an SMS to: strips it and removes spaces, hyphens, dots and parentheses, keeping a leading "+".
+    "+91 0000000002" becomes "+910000000002"; a number already in E.164 form is returned unchanged.
+    Only the number that is sent is normalized; stored user records are never rewritten."""
+    return str(phone or "").strip().translate(str.maketrans("", "", " -.()"))
+
+
 def send_production_otp_sms(username, phone, code):
     """Send TOTP code via SMS in production mode"""
     account_sid = os.environ.get('TWILIO_ACCOUNT_SID')
@@ -397,7 +405,7 @@ def send_production_otp_sms(username, phone, code):
         message = client.messages.create(
             body=message_body,
             from_=from_number,
-            to=phone
+            to=_e164_phone(phone)
         )
         
         logger.info(f"Production OTP sent via SMS to {phone} for user {username}: {message.sid}")

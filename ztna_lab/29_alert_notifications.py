@@ -11,6 +11,9 @@
 ALERT_NOTIFICATION_QUEUE = queue.Queue(maxsize=500)
 ALERT_STATS = {"sent": 0, "failed": 0, "last_error": None}
 _alert_worker_thread = None  # Background worker thread for sending alerts
+ALERT_NOTIFY_DEDUPE_SECONDS = 60  # one email/SMS per (kind, user, severity) per minute; repeats stay in the console
+_ALERT_NOTIFY_LAST = {}
+_ALERT_NOTIFY_LOCK = threading.Lock()
 
 def send_alert_email(severity, kind, user, device, details):
     """Send professional email alert with detailed logging information and ZTNA logo"""
@@ -50,6 +53,7 @@ def send_alert_email(severity, kind, user, device, details):
         from email.mime.multipart import MIMEMultipart
         from email.mime.image import MIMEImage
         from datetime import datetime
+        from html import escape as _esc  # usernames and details can come from untrusted input
         
         # Parse details to extract structured information
         ip_address = "Unknown"
@@ -113,12 +117,14 @@ def send_alert_email(severity, kind, user, device, details):
             
             # Check if this is a failed login
             if "FAILED" in details or "failed" in details.lower():
-                password_attempted = "Failed - Incorrect credentials"
-                # Try to extract failure count
-                fail_match = re.search(r'Recent failures:\s*(\d+)', details)
+                # Only login alerts are about a wrong password; MFA, face and access alerts come after the password was accepted
+                password_attempted = ("Failed - Incorrect credentials" if kind in ("FAILED_LOGIN", "MANAGER_LOGIN_FAILED", "MANAGER_BRUTE_FORCE")
+                                      else "Not a password failure (see incident details)")
+                # Try to extract failure count and its real window ("Recent failures: 3 in last 10 minutes")
+                fail_match = re.search(r'Recent failures:\s*(\d+)(?:\s+(in last [^\n]+))?', details)
                 if fail_match:
                     fail_count = fail_match.group(1)
-                    auth_attempts = f"{fail_count} failed attempts in last 60 seconds"
+                    auth_attempts = f"{fail_count} failed attempts {fail_match.group(2) or 'recently'}"
                 else:
                     auth_attempts = "Multiple failed attempts"
             elif "SUCCESS" in details or "successful" in details.lower():
@@ -130,6 +136,16 @@ def send_alert_email(severity, kind, user, device, details):
                 session_match = re.search(r'Session expires in:\s*([^\n]+)', details)
                 if session_match:
                     session_info = f"\nSession Duration: {session_match.group(1)}"
+        
+        # Account role, so the manager can judge the alert by what the account can reach (e.g. hr -> HR Database)
+        profile = USERS.get(username_attempted) or USERS.get(user) or {}
+        if profile:
+            full_name = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
+            user_role = str(profile.get('role', 'unknown')) + (f" ({full_name})" if full_name else "")
+        elif str(kind).startswith("MANAGER_"):
+            user_role = "ZTNA manager console"
+        else:
+            user_role = "Not a registered account"
         
         # Determine severity styling
         emoji_map = {"LOW": "ℹ️", "MEDIUM": "⚠️", "HIGH": "🔴", "CRITICAL": "🚨"}
@@ -161,6 +177,7 @@ Timestamp:        {timestamp}
 USER INFORMATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Username:         {username_attempted}
+Role:             {user_role}
 Device ID:        {device or 'Unknown Device'}
 IP Address:       {ip_address}
 Location:         {location}{session_info}
@@ -272,19 +289,23 @@ Unauthorized access, use, or distribution is prohibited.
                                         <table width="100%" cellpadding="8" cellspacing="0">
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; width: 150px; vertical-align: top;"><strong>Username:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px; font-weight: 600;">{username_attempted}</td>
+                                                <td style="color: #2c3e50; font-size: 14px; font-weight: 600;">{_esc(username_attempted)}</td>
+                                            </tr>
+                                            <tr>
+                                                <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Role:</strong></td>
+                                                <td style="color: #2c3e50; font-size: 14px;">{_esc(user_role)}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Device ID:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{device or 'Unknown Device'}</td>
+                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{_esc(str(device or 'Unknown Device'))}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>IP Address:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{ip_address}</td>
+                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{_esc(ip_address)}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Location:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px;">{location}</td>
+                                                <td style="color: #2c3e50; font-size: 14px;">{_esc(location)}</td>
                                             </tr>
                                         </table>
                                     </td>
@@ -327,7 +348,7 @@ Unauthorized access, use, or distribution is prohibited.
                                         <h2 style="margin: 0 0 15px 0; color: #2c3e50; font-size: 18px; font-weight: 600;">
                                             📄 INCIDENT DETAILS
                                         </h2>
-                                        <p style="color: #34495e; font-size: 14px; line-height: 1.6; margin: 0; white-space: pre-wrap;">{details}</p>
+                                        <p style="color: #34495e; font-size: 14px; line-height: 1.6; margin: 0; white-space: pre-wrap;">{_esc(str(details))}</p>
                                     </td>
                                 </tr>
                             </table>
@@ -585,6 +606,15 @@ def alert_manager_immediately(severity, kind, user=None, device=None, details=""
     
     logger.info(f"Alert stored in DB with ID: {alert_id}")
     
+    # Do not flood email/SMS: the same alert (kind, user, severity) is sent at most once per ALERT_NOTIFY_DEDUPE_SECONDS.
+    # Repeats are still stored and shown in the manager console; an escalation (a new severity) is always sent.
+    now = time.time()
+    with _ALERT_NOTIFY_LOCK:
+        if now - _ALERT_NOTIFY_LAST.get((kind, user, severity), 0.0) < ALERT_NOTIFY_DEDUPE_SECONDS:
+            logger.info(f"Alert {kind} for {user} was already sent in the last {ALERT_NOTIFY_DEDUPE_SECONDS} s; stored in the console only")
+            return alert_id
+        _ALERT_NOTIFY_LAST[(kind, user, severity)] = now
+    
     # 2. GUI event (already done in db_alert via publish_gui_event)
     
     # 3. Email notification (async to avoid blocking)
@@ -641,16 +671,16 @@ def alert_notification_worker():
             try:
                 if notif_type == 'email':
                     logger.info(f"Sending email alert for {kind}")
-                    send_alert_email(severity, kind, user, device, details)
-                    logger.info(f"Email sent successfully for {kind}")
+                    ok = send_alert_email(severity, kind, user, device, details)
+                    (logger.info if ok else logger.error)(f"Email alert {'sent' if ok else 'NOT sent'} for {kind}")
                 elif notif_type == 'sms':
                     logger.info(f"Sending SMS alert for {kind}")
-                    send_alert_sms(severity, kind, user, device, details)
-                    logger.info(f"SMS sent successfully for {kind}")
+                    ok = send_alert_sms(severity, kind, user, device, details)
+                    (logger.info if ok else logger.error)(f"SMS alert {'sent' if ok else 'NOT sent'} for {kind}")
                 elif notif_type == 'webhook':
                     logger.info(f"Sending webhook alert for {kind}")
-                    send_alert_webhook(severity, kind, user, device, details)
-                    logger.info(f"Webhook sent successfully for {kind}")
+                    ok = send_alert_webhook(severity, kind, user, device, details)
+                    (logger.info if ok else logger.error)(f"Webhook alert {'sent' if ok else 'NOT sent'} for {kind}")
             except Exception as e:
                 logger.error(f"Error sending {notif_type} notification: {e}")
                 import traceback
@@ -782,7 +812,7 @@ def send_email_notification(recipients, subject, body):
             msg['From'] = email_from
             msg['To'] = recipient
             
-            with smtplib.SMTP(smtp_host, smtp_port) as server:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:  # never hang the GUI on a dead mail server
                 server.starttls()
                 server.login(smtp_user, smtp_pass)
                 server.send_message(msg)
@@ -830,6 +860,7 @@ def send_sms_notification(recipients, message, priority="normal"):
         for recipient in recipients:
             # Ensure phone number is in E.164 format
             phone = recipient.strip()
+            phone = _e164_phone(phone)  # remove separators: "+91 63..." -> "+9163..."
             if not phone.startswith('+'):
                 # Try to guess country code (default to +1 for US)
                 if len(phone) == 10:

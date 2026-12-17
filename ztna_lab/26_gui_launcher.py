@@ -5,7 +5,7 @@
 
 # ------------------------------------------------------------------------------ mode selector dialog
 def _show_mode_selector():
-    """Show mode selector dialog at startup if both demo and production configs exist."""
+    """Show the mode selector dialog at startup; Production is disabled when its files are missing."""
     # Check if production config exists
     # Use Path which is imported in part 01_config_and_runtime.py
     try:
@@ -17,7 +17,8 @@ def _show_mode_selector():
     prod_config_path = base_dir / ".env.production"
     prod_users_path = base_dir / "production_data" / "users.json"
     
-    has_production = prod_config_path.exists() and prod_users_path.exists()
+    missing = [p for p in (prod_config_path, prod_users_path) if not p.exists()]
+    has_production = not missing
     
     # Debug output
     logger.info(f"Mode selector check: base_dir={base_dir}")
@@ -25,23 +26,22 @@ def _show_mode_selector():
     logger.info(f"  production users exists: {prod_users_path.exists()}")
     logger.info(f"  has_production: {has_production}")
     
-    # If no production setup, skip selector (always demo)
+    # If the production setup is incomplete, the dialog still opens with Production disabled
     if not has_production:
-        logger.info("No production setup found, skipping mode selector")
-        return "demo"
+        logger.info(f"Production setup incomplete, Production mode disabled; missing: {', '.join(str(p) for p in missing)}")
     
-    logger.info("Production setup found, showing mode selector dialog")
+    logger.info("Showing mode selector dialog")
     
     # Show mode selector dialog
     root = tk.Tk()
     root.title("ZTNA Lab - Select Mode")
-    root.geometry("550x500")  # Taller to ensure buttons fit
+    root.geometry("550x600" if missing else "550x500")  # Taller to ensure buttons fit (plus the missing-file note)
     root.resizable(False, False)
     
     # Basic styling without custom styles
     root.configure(bg="white")
     
-    selected_mode = tk.StringVar(value="demo")
+    selected_mode = tk.StringVar(value="demo" if missing else "production")
     
     # Header
     header = tk.Frame(root, bg="white")
@@ -78,7 +78,8 @@ def _show_mode_selector():
     
     tk.Radiobutton(prod_card, text="Production Mode (Real Deployment)", 
                    variable=selected_mode, value="production", font=("Segoe UI", 10),
-                   bg="white", activebackground="white").pack(anchor="w")
+                   bg="white", activebackground="white",
+                   state="disabled" if missing else "normal").pack(anchor="w")
     
     prod_desc = tk.Label(prod_card, text=
         "• Real user accounts\n"
@@ -86,6 +87,12 @@ def _show_mode_selector():
         "• Network-ready configuration",
         justify="left", foreground="#555", bg="white", font=("Segoe UI", 9))
     prod_desc.pack(anchor="w", padx=20, pady=(5, 0))
+    
+    # Production needs .env.production and production_data/users.json; name each missing file
+    if missing:
+        tk.Label(prod_card, text="Unavailable - missing:\n" + "\n".join(str(p) for p in missing),
+                 justify="left", foreground="#C62828", bg="white", font=("Segoe UI", 9),
+                 wraplength=420).pack(anchor="w", padx=20, pady=(5, 0))
     
     # Button frame - force it to bottom and prevent shrinking
     button_frame = tk.Frame(root, bg="white", height=60)
@@ -123,6 +130,7 @@ def _show_mode_selector():
     cancel_btn.pack(side="right", pady=10)
     
     # Make sure window is on top and has focus
+    root.attributes("-topmost", True)  # Stay in front of the editor and other windows while open
     root.lift()
     root.focus_force()
     root.grab_set()  # Make modal

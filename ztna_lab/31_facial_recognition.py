@@ -408,9 +408,9 @@ def enroll_face_interactive(username, consent_given=False):
             stderr_text = '\n'.join(stderr_output) if stderr_output else ""
             return False, f"Enrollment failed - no result received. Error: {stderr_text[:200]}"
         
-        if result.get("success"):
+        if result[0].get("success"):
             # Store template
-            embedding = result.get("data", {}).get("embedding")
+            embedding = result[0].get("data", {}).get("embedding")
             if not embedding:
                 return False, "Enrollment succeeded but no embedding received"
             
@@ -431,9 +431,9 @@ def enroll_face_interactive(username, consent_given=False):
             except Exception as e:
                 logger.error(f"Failed to audit face enrollment: {e}")
             
-            return True, result.get("message", "Face enrolled successfully")
+            return True, result[0].get("message", "Face enrolled successfully")
         else:
-            return False, result.get("message", "Enrollment failed")
+            return False, result[0].get("message", "Enrollment failed")
     
     except Exception as e:
         logger.error(f"Face enrollment error for {username}: {e}", exc_info=True)

@@ -83,10 +83,11 @@ class H(BaseHTTPRequestHandler):
             return bool(record and record.get("role") == "manager" and record.get("exp", 0) > now)
 
     def manager_login(self, data):
-        # The requested Ztna/Ztna123 credential is deliberately demo-only. Production
-        # deployments must use the normal administrator API key / enterprise identity.
-        if not DEMO:
-            return self.send(404, {"error": "demo manager login is disabled"})
+        # Manager login: Available in demo mode and production mode
+        # In demo: uses Ztna/Ztna123 credentials
+        # In production: can be enabled by setting ZTNA_MANAGER_LOGIN_ENABLED=1
+        if not DEMO and os.environ.get("ZTNA_MANAGER_LOGIN_ENABLED") != "1":
+            return self.send(404, {"error": "manager login is disabled (set ZTNA_MANAGER_LOGIN_ENABLED=1 to enable)"})
         if not _is_loopback_bind(self.real_ip()) and not isinstance(self.connection, ssl.SSLSocket):
             return self.send(403, {"error": "HTTPS is required for remote manager sign-in"})
         now = time.time()
@@ -402,7 +403,29 @@ class H(BaseHTTPRequestHandler):
                 return self.send(503,{"error":"authentication state unavailable; nothing was spent, try again"})
         if not (usr and pw_ok and dev_ok and otp_okay):
             note_fail(u,ip)
-            if audit_allowed(ip,"login-deny"): audit(user=u if u in USERS else None,device=dev,resource="login",decision="DENY",reasons=["authentication failed"])
+            if audit_allowed(ip,"login-deny"): 
+                audit(user=u if u in USERS else None,device=dev,resource="login",decision="DENY",reasons=["authentication failed"])
+                
+                # Send alert for failed employee login
+                try:
+                    from datetime import datetime
+                    fail_count = recent_fails(u, ip) if u in USERS else 1
+                    current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
+                    details = (f"[FAILED] Employee login attempt failed.\n"
+                              f"Username attempted: {u or '(blank)'}\n"
+                              f"Device: {dev}\n"
+                              f"IP Address: {ip}\n"
+                              f"Time: {current_time}\n"
+                              f"Recent failures: {fail_count} in last 10 minutes\n"
+                              f"Action: Monitor for suspicious activity")
+                    
+                    if fail_count >= 3:
+                        alert_manager_immediately("HIGH", "FAILED_LOGIN", u or "unknown", dev, details)
+                    elif fail_count >= 1:
+                        alert_manager_immediately("MEDIUM", "FAILED_LOGIN", u or "unknown", dev, details)
+                except Exception as e:
+                    logger.error(f"Failed to send employee login failure alert: {e}")
+            
             return self.send(401,{"error":"authentication failed"})
         loc=self.server_location()
         if DEMO and d.get("location") in ("office","home","unknown") and self.real_ip().startswith(("127.","::1")): loc=d["location"]
@@ -440,7 +463,30 @@ class H(BaseHTTPRequestHandler):
             refund_auth_attempt(sess["user"],ip)
             return self.send(503,{"error":"authentication state unavailable; nothing was spent, try again"})
         if not code_ok:
-            note_fail(sess["user"],ip); audit(user=sess["user"],device=dv,resource="stepup",decision="DENY",reasons=["bad step-up code"]); return self.send(401,{"error":"authentication failed"})
+            note_fail(sess["user"],ip)
+            audit(user=sess["user"],device=dv,resource="stepup",decision="DENY",reasons=["bad step-up code"])
+            
+            # Send alert for failed MFA verification
+            try:
+                from datetime import datetime
+                fail_count = recent_fails(sess["user"], ip)
+                current_time = datetime.now().strftime("%I:%M %p on %B %d, %Y")
+                details = (f"[FAILED] MFA step-up verification failed.\n"
+                          f"Username: {sess['user']}\n"
+                          f"Device: {dv}\n"
+                          f"IP Address: {ip}\n"
+                          f"Time: {current_time}\n"
+                          f"Recent failures: {fail_count} in last 10 minutes\n"
+                          f"Action: Requires step-up MFA for sensitive resource")
+                
+                if fail_count >= 3:
+                    alert_manager_immediately("HIGH", "MFA_FAILURE", sess["user"], dv, details)
+                else:
+                    alert_manager_immediately("MEDIUM", "MFA_FAILURE", sess["user"], dv, details)
+            except Exception as e:
+                logger.error(f"Failed to send MFA failure alert: {e}")
+            
+            return self.send(401,{"error":"authentication failed"})
         release_auth_attempt(sess["user"],ip)
         with LOCK: prev_mfa,prev_travel=sess["mfa_at"],sess.get("travel",False); sess["mfa_at"]=time.time(); sess["travel"]=False
         try: db_exec_critical("UPDATE sessions SET mfa_at=? WHERE sid=?",(sess["mfa_at"],claims.get("sid")))

@@ -15,22 +15,26 @@ import numpy as np
 import cv2
 import mediapipe as mp
 from pathlib import Path
-from dotenv import load_dotenv
 
 # Load environment variables from .env.mediapipe (try multiple paths)
-_env_files_to_try = [
-    '.env.mediapipe',
-    'ztna_files/.env.mediapipe',
-    Path(__file__).parent / '.env.mediapipe',
-]
-
-for env_file in _env_files_to_try:
-    try:
-        if Path(env_file).exists():
-            load_dotenv(str(env_file))
-            break
-    except Exception:
-        pass
+# Using conditional dotenv import - it's optional
+try:
+    from dotenv import load_dotenv
+    _env_files_to_try = [
+        '.env.mediapipe',
+        'ztna_files/.env.mediapipe',
+        Path(__file__).parent / '.env.mediapipe',
+    ]
+    for env_file in _env_files_to_try:
+        try:
+            if Path(env_file).exists():
+                load_dotenv(str(env_file))
+                break
+        except Exception:
+            pass
+except ImportError:
+    # dotenv is optional - environment variables can be set directly
+    pass
 
 # MediaPipe Tasks imports (0.10.30+)
 try:
@@ -56,6 +60,8 @@ HEAD_PITCH_THRESHOLD = float(os.getenv('MEDIAPIPE_HEAD_PITCH_THRESHOLD', '15'))
 MIN_FACE_SIZE = int(os.getenv('MEDIAPIPE_MIN_FACE_SIZE', '100'))
 ENROLLMENT_FRAMES_PER_POSE = int(os.getenv('MEDIAPIPE_ENROLLMENT_FRAMES_PER_POSE', '5'))
 VERIFICATION_MATCH_FRAMES = int(os.getenv('MEDIAPIPE_VERIFICATION_MATCH_FRAMES', '3'))
+BLINK_SCORE_THRESHOLD = float(os.getenv('MEDIAPIPE_BLINK_SCORE_THRESHOLD', '0.5'))  # MediaPipe eyeBlink blendshape score meaning "eyes closed"
+BLINK_MIN_CLOSED_FRAMES = int(os.getenv('MEDIAPIPE_BLINK_MIN_FRAMES', '1'))  # a natural blink lasts only 1-3 camera frames
 
 # Timeouts
 ENROLLMENT_STAGE_TIMEOUT = int(os.getenv('MEDIAPIPE_ENROLLMENT_STAGE_TIMEOUT', '20'))
@@ -127,7 +133,7 @@ def estimate_head_pose(landmarks, image_shape):
     
     Returns: (pitch, yaw) where:
     - pitch: up/down head tilt (-30 to +30°, positive = looking up)
-    - yaw: left/right head turn (-40 to +40°, negative = looking left)
+    - yaw: left/right head turn (-40 to +40°, positive = the user turns to their own LEFT in the raw, unmirrored camera image)
     """
     try:
         # Extract coordinates, handling both Landmark objects and tuples
@@ -179,25 +185,23 @@ def estimate_head_pose(landmarks, image_shape):
         # Convert rotation vector to rotation matrix
         rotation_mat, _ = cv2.Rodrigues(rotation_vec)
         
-        # Extract Euler angles using correct rotation matrix interpretation
-        # Pitch = arcsin(-R[2,0])  (up/down)
-        # Yaw = arctan2(R[1,0], R[0,0])  (left/right)
-        # Roll = arctan2(-R[2,1], R[2,2])  (tilt)
-        
-        pitch = np.arcsin(-rotation_mat[2, 0])
-        yaw = np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])
-        
-        # Convert to degrees
-        pitch = np.degrees(pitch)
-        yaw = np.degrees(yaw)
+        # The face model's y axis points up and the camera's points down, so R contains a 180° turn about x.
+        # Turning the head left/right is a rotation about the camera's vertical (y) axis: asin(-R[2,0]).
+        # atan2(R[1,0], R[0,0]) is the in-plane tilt (roll); using it as yaw meant head turns were never detected.
+        yaw = -np.degrees(np.arcsin(np.clip(-rotation_mat[2, 0], -1.0, 1.0)))
+        pitch = -np.degrees(np.arctan2(-rotation_mat[2, 1], -rotation_mat[2, 2]))
         
         return pitch, yaw
     except Exception as e:
         # Fallback if landmarks are invalid
         return 0, 0
 
+_LAST_BLINK_SCORE = None  # eye-blink blendshape score of the frame last passed to get_landmarks_from_image (None = unavailable)
+
 def detect_blink(landmarks, left_eye_indices, right_eye_indices):
-    """Detect if eyes are blinking"""
+    """Detect closed eyes: MediaPipe eye-blink blendshapes when available (robust to eye shape), else eye aspect ratio"""
+    if _LAST_BLINK_SCORE is not None:
+        return _LAST_BLINK_SCORE >= BLINK_SCORE_THRESHOLD
     left_ear = calculate_eye_aspect_ratio(landmarks, left_eye_indices)
     right_ear = calculate_eye_aspect_ratio(landmarks, right_eye_indices)
     avg_ear = (left_ear + right_ear) / 2.0
@@ -247,6 +251,7 @@ def initialize_face_landmarker():
         options = FaceLandmarkerOptions(
             base_options=base_options,
             running_mode=RunningMode.IMAGE,
+            output_face_blendshapes=True,  # eyeBlinkLeft/eyeBlinkRight scores for blink detection
             num_faces=1  # Only detect one face
         )
         
@@ -268,6 +273,8 @@ def get_landmarks_from_image(landmarker, frame):
         landmarks: list of Landmark objects
         face_bb: (x1, y1, x2, y2) bounding box in pixels
     """
+    global _LAST_BLINK_SCORE
+    _LAST_BLINK_SCORE = None
     try:
         if landmarker is None:
             return None, None
@@ -284,6 +291,11 @@ def get_landmarks_from_image(landmarker, frame):
             return None, None
         
         landmarks = detection_result.face_landmarks[0]
+        blendshapes = getattr(detection_result, "face_blendshapes", None)
+        if blendshapes:
+            scores = {c.category_name: c.score for c in blendshapes[0]}
+            if "eyeBlinkLeft" in scores and "eyeBlinkRight" in scores:
+                _LAST_BLINK_SCORE = (scores["eyeBlinkLeft"] + scores["eyeBlinkRight"]) / 2.0
         
         # Get bounding box from landmarks (approximate)
         h, w = frame.shape[:2]
@@ -317,21 +329,16 @@ def compute_embedding(recognizer, face_image, face_data=None):
     face_data: If provided, use recognizer.alignCrop() for proper alignment
                Otherwise fall back to simple 112x112 resize
     """
-    try:
-        if face_data is not None:
-            # Use proper landmark-based alignment
-            aligned_face = recognizer.alignCrop(face_data, face_image)
-        else:
-            # Fallback: simple resize (less accurate)
-            aligned_face = cv2.resize(face_image, (112, 112))
-        
-        embedding = recognizer.feature(aligned_face)
-        return embedding
-    except Exception as e:
-        # Fallback: simple resize
-        aligned_face = cv2.resize(face_image, (112, 112))
-        embedding = recognizer.feature(aligned_face)
-        return embedding
+    if face_data is not None:
+        try:
+            # SFace alignment takes the full frame and the YuNet face row: alignCrop(src_img, face_box)
+            return recognizer.feature(recognizer.alignCrop(face_image, face_data))
+        except Exception:
+            x, y, bw, bh = [int(v) for v in face_data[:4]]
+            h, w = face_image.shape[:2]
+            face_image = face_image[max(0, y):min(h, y + bh), max(0, x):min(w, x + bw)]
+    # Fallback: simple resize of a face crop (less accurate)
+    return recognizer.feature(cv2.resize(face_image, (112, 112)))
 
 def cosine_similarity(emb1, emb2):
     """Compute cosine similarity between two embeddings"""
@@ -363,12 +370,15 @@ def enroll_face(username):
                 log_result(False, "Face verification unavailable: MediaPipe landmarker not loaded. Set ZTNA_FACE_FALLBACK_ALLOW=1 to allow simulation mode (less secure).")
                 return
             # Log warning at WARNING level so it's visible
-            logger.warning("FACE ENROLLMENT USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY")
+            print("WARNING: FACE ENROLLMENT USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY", file=sys.stderr, flush=True)
             log_progress("warning", "FALLBACK MODE: Face detection simulated. This is not secure for production!", 7)
         
         # Eye landmark indices for MediaPipe Face Landmarks
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
         RIGHT_EYE = [362, 385, 387, 263, 373, 380]
+        
+        # Open camera
+        cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         
@@ -381,8 +391,8 @@ def enroll_face(username):
         # Enrollment stages
         stages = [
             {"action": "front", "prompt": "Look straight ahead", "yaw_range": (-10, 10), "frames": []},
-            {"action": "left", "prompt": "Turn head LEFT (or just wait)", "yaw_range": (15, 40), "frames": []},
-            {"action": "right", "prompt": "Turn head RIGHT (or just wait)", "yaw_range": (-40, -15), "frames": []},
+            {"action": "left", "prompt": "Turn your head to your LEFT", "yaw_range": (15, 40), "frames": []},
+            {"action": "right", "prompt": "Turn your head to your RIGHT", "yaw_range": (-40, -15), "frames": []},
             {"action": "blink", "prompt": "Blink naturally", "frames": []}
         ]
         
@@ -395,7 +405,13 @@ def enroll_face(username):
         MAX_TOTAL_TIME = ENROLLMENT_TOTAL_TIMEOUT  # Configurable timeout
         MAX_STAGE_TIME = ENROLLMENT_STAGE_TIMEOUT  # Configurable timeout per stage
         
+        timed_stage = current_stage
         while current_stage < len(stages):
+            # Each stage gets its own time limit, counted from when that stage starts
+            if current_stage != timed_stage:
+                timed_stage = current_stage
+                stage_start_time = time.time()
+            
             # Check timeouts
             elapsed_total = time.time() - start_time
             elapsed_stage = time.time() - stage_start_time
@@ -407,14 +423,11 @@ def enroll_face(username):
                 return
             
             if elapsed_stage > MAX_STAGE_TIME:
-                # Auto-advance to next stage if stuck
-                log_progress("timeout", f"Stage {current_stage+1} timeout, advancing...", 10 + current_stage * 20)
-                current_stage += 1
-                stage_start_time = time.time()
-                if current_stage < len(stages):
-                    continue
-                else:
-                    break
+                # A liveness step that was not performed fails enrollment: a photo cannot turn its head or blink
+                cap.release()
+                cv2.destroyAllWindows()
+                log_result(False, f"Liveness check failed - '{stages[current_stage]['prompt']}' was not detected within {MAX_STAGE_TIME} seconds. Please try again.")
+                return
             
             ret, frame = cap.read()
             if not ret:
@@ -479,10 +492,10 @@ def enroll_face(username):
                             
                             if is_blinking:
                                 blink_frames += 1
-                                if blink_frames >= 2 and not blink_detected:
+                                if blink_frames >= BLINK_MIN_CLOSED_FRAMES and not blink_detected:
                                     blink_detected = True
                             else:
-                                if blink_detected and blink_frames >= 2:
+                                if blink_detected and blink_frames >= BLINK_MIN_CLOSED_FRAMES:
                                     # Blink complete (closed then opened)
                                     stage["frames"].append(face_roi)
                                     log_progress("blink", f"Blink detected! ({len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE})", 70 + (len(stage['frames']) * 5))
@@ -504,7 +517,7 @@ def enroll_face(username):
                                 correct_pose = True  # Accept all frames in fallback mode
                             
                             if correct_pose and frame_count % 3 == 0:  # Capture every 3rd frame when pose is correct
-                                stage["frames"].append(face_roi)
+                                stage["frames"].append((frame.copy(), face.copy()))  # full frame + face row, for aligned embeddings
                                 progress = 10 + (current_stage * 20) + (len(stage["frames"]) * 20 // ENROLLMENT_FRAMES_PER_POSE)
                                 log_progress(stage["action"], f"{stage['prompt']}: {len(stage['frames'])}/{ENROLLMENT_FRAMES_PER_POSE}", progress)
                                 
@@ -556,9 +569,9 @@ def enroll_face(username):
         all_embeddings = []
         for stage in stages:
             if stage["action"] != "blink":  # Skip blink frames for embeddings
-                for face_img in stage["frames"]:
+                for face_img, face_row in stage["frames"]:
                     if face_img.size > 0:
-                        embedding = compute_embedding(recognizer, face_img)
+                        embedding = compute_embedding(recognizer, face_img, face_row)
                         all_embeddings.append(embedding)
         
         if len(all_embeddings) < 5:
@@ -597,7 +610,7 @@ def verify_face(username, stored_embedding, challenges):
                 log_result(False, "Face verification unavailable: MediaPipe landmarker not loaded. Set ZTNA_FACE_FALLBACK_ALLOW=1 to allow simulation mode (less secure).")
                 return
             # Log warning at WARNING level so it's visible
-            logger.warning("FACE VERIFICATION USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY")
+            print("WARNING: FACE VERIFICATION USING FALLBACK/SIMULATION MODE - NOT PRODUCTION READY", file=sys.stderr, flush=True)
             log_progress("warning", "FALLBACK MODE: Face detection simulated. This is not secure for production!", 7)
         
         LEFT_EYE = [33, 160, 158, 133, 153, 144]
@@ -645,7 +658,7 @@ def verify_face(username, stored_embedding, challenges):
                     face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
                     
                     if face_roi.size > 0:
-                        embedding = compute_embedding(recognizer, face_roi)
+                        embedding = compute_embedding(recognizer, frame, face)
                         similarity = cosine_similarity(stored_emb, embedding)
                         
                         if similarity >= SIMILARITY_THRESHOLD:
@@ -706,17 +719,22 @@ def verify_face(username, stored_embedding, challenges):
                     if has_landmarks and landmarks is not None:
                         # Real detection using MediaPipe Face Landmarks
                         is_blinking = detect_blink(landmarks, LEFT_EYE, RIGHT_EYE)
-                    else:
-                        # Fallback: Simulate blink detection
+                    elif landmarker is None:
+                        # Fallback (only with ZTNA_FACE_FALLBACK_ALLOW=1 and no landmarker): simulate blink detection
                         frame_count_blink = int((time.time() - start_time) * 10)
                         is_blinking = (frame_count_blink % 30) < 5
-                        
-                        if is_blinking:
-                            blink_frames += 1
-                        else:
-                            if blink_frames >= 2:
-                                blink_detected = True
-                            blink_frames = 0
+                    else:
+                        # No face in this frame: it never counts towards a blink
+                        is_blinking = False
+                        blink_frames = 0
+                    
+                    # A blink = eyes closed for at least BLINK_MIN_CLOSED_FRAMES frames, then open again
+                    if is_blinking:
+                        blink_frames += 1
+                    else:
+                        if blink_frames >= BLINK_MIN_CLOSED_FRAMES:
+                            blink_detected = True
+                        blink_frames = 0
                     
                     color = (0, 255, 0) if is_blinking else (255, 255, 255)
                     cv2.putText(display_frame, f"Challenge: Blink naturally", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
@@ -762,9 +780,12 @@ def verify_face(username, stored_embedding, challenges):
                     if has_landmarks and landmarks is not None:
                         # Real detection: Check yaw range
                         pitch, yaw = estimate_head_pose(landmarks, frame.shape)
-                    else:
-                        # Fallback: Simulate head turn
+                    elif landmarker is None:
+                        # Fallback (only with ZTNA_FACE_FALLBACK_ALLOW=1 and no landmarker): simulate head turn
                         yaw = yaw_range[0] + 5 if time.time() - start_time > 2 else 0
+                    else:
+                        # No face in this frame: it cannot satisfy the challenge
+                        yaw = 0.0
                     
                     if yaw_range[0] <= yaw <= yaw_range[1]:
                         challenge_met = True
@@ -815,7 +836,7 @@ def verify_face(username, stored_embedding, challenges):
                     face_roi = frame[max(0, y1):min(h, y1+h_box), max(0, x1):min(w, x1+w_box)]
                     
                     if face_roi.size > 0:
-                        embedding = compute_embedding(recognizer, face_roi)
+                        embedding = compute_embedding(recognizer, frame, face)
                         similarity = cosine_similarity(stored_emb, embedding)
                         
                         if similarity >= SIMILARITY_THRESHOLD:

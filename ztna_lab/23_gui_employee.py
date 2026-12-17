@@ -96,6 +96,7 @@ class EmployeePortal(PortalWindow):
         self._mfa_device = dev
         self._mfa_location = loc
         self._face_ok = False  # Reset face recognition flag for new user
+        self._sent_otp_channel = None  # no one-time code sent yet for this sign-in
         _save_gui_preferences({"username": user, "device": dev, "location": loc})
         
         # Check which MFA methods are required
@@ -177,7 +178,7 @@ class EmployeePortal(PortalWindow):
         self._show_mfa_verification(mfa_methods)
 
     def _show_mfa_verification(self, mfa_methods):
-        """Show MFA verification screen with all required methods"""
+        """Show MFA verification screen with checkbox selection for each method"""
         self._clear(); self.title("ZTNA Access Workspace — Multi-Factor Authentication")
         self.unbind("<Return>")
         
@@ -187,23 +188,70 @@ class EmployeePortal(PortalWindow):
         wrap = ttk.Frame(self, padding=(30, 22)); wrap.pack(fill="both", expand=True)
         
         # Header
-        ttk.Label(wrap, text="Please complete all verification steps below", 
+        ttk.Label(wrap, text="Select verification methods and enter codes below", 
                   font=(UI_FONT, 12, "bold")).pack(anchor="w", pady=(0, 20))
         
-        # Email MFA
-        if "email" in mfa_methods:
-            self._add_email_mfa_panel(wrap)
+        # Store checkbox states and frames
+        self._mfa_method_vars = {}
+        self._mfa_method_frames = {}
         
-        # TOTP MFA
+        # Create checkboxes for method selection
+        checkbox_frame = ttk.LabelFrame(wrap, text="Available Verification Methods", padding=12)
+        checkbox_frame.pack(fill="x", pady=(0, 20))
+        
+        for method in mfa_methods:
+            var = tk.BooleanVar(value=False)
+            self._mfa_method_vars[method] = var
+            
+            # Create checkbox with description
+            check_frame = ttk.Frame(checkbox_frame)
+            check_frame.pack(fill="x", pady=4)
+            
+            method_desc = {
+                "email": "📧 Email Verification",
+                "sms": "📱 SMS Verification", 
+                "totp": "🔐 Authenticator App",
+                "biometric": "🔒 Facial Recognition"
+            }
+            
+            check = ttk.Checkbutton(check_frame, text=method_desc.get(method, method.upper()),
+                                   variable=var, command=lambda m=method: self._toggle_mfa_method(m))
+            check.pack(side="left")
+        
+        # Separator
+        ttk.Separator(wrap).pack(fill="x", pady=(0, 10))
+        
+        # Container for input panels (shown/hidden based on checkbox)
+        input_container = ttk.Frame(wrap)
+        input_container.pack(fill="both", expand=True, pady=(0, 10))
+        
+        # Add all method input panels (hidden by default)
+        if "email" in mfa_methods:
+            frame = self._add_email_mfa_panel(input_container)
+            self._mfa_method_frames["email"] = frame
+            frame.pack(fill="x", pady=(0, 14))
+            frame.pack_forget()  # Hide initially
+        
         if "totp" in mfa_methods:
-            self._add_totp_mfa_panel(wrap)
+            frame = self._add_totp_mfa_panel(input_container)
+            self._mfa_method_frames["totp"] = frame
+            frame.pack(fill="x", pady=(0, 14))
+            frame.pack_forget()  # Hide initially
             # In production mode, automatically send TOTP code via email/SMS
             if not DEMO:
-                self.after(100, self._auto_send_production_otp)
+                self._schedule("otp_autosend", 100, self._auto_send_production_otp)
         
-        # SMS MFA
         if "sms" in mfa_methods:
-            self._add_sms_mfa_panel(wrap)
+            frame = self._add_sms_mfa_panel(input_container)
+            self._mfa_method_frames["sms"] = frame
+            frame.pack(fill="x", pady=(0, 14))
+            frame.pack_forget()  # Hide initially
+        
+        if "biometric" in mfa_methods:
+            frame = self._add_biometric_mfa_panel(input_container)
+            self._mfa_method_frames["biometric"] = frame
+            frame.pack(fill="x", pady=(0, 14))
+            frame.pack_forget()  # Hide initially
         
         # Progress indicator
         self.v_mfa_progress = tk.StringVar()
@@ -219,10 +267,20 @@ class EmployeePortal(PortalWindow):
         
         self._update_mfa_progress(mfa_methods)
 
+    def _toggle_mfa_method(self, method):
+        """Show/hide input panel when checkbox is toggled"""
+        if method in self._mfa_method_frames:
+            if self._mfa_method_vars[method].get():
+                self._mfa_method_frames[method].pack(fill="x", pady=(0, 14))
+            else:
+                self._mfa_method_frames[method].pack_forget()
+                # Clear the input when hiding
+                if hasattr(self, f'v_{method}_code'):
+                    getattr(self, f'v_{method}_code').set('')
+
     def _add_email_mfa_panel(self, parent):
         """Add Email MFA verification panel"""
         panel = Panel(parent, "📧 Email Verification", padding=16)
-        panel.pack(fill="x", pady=(0, 14))
         
         email = USERS[self._mfa_user].get("email", "")
         ttk.Label(panel.body, text=f"A 6-digit code will be sent to: {email}", 
@@ -240,15 +298,16 @@ class EmployeePortal(PortalWindow):
         
         self.v_email_status = tk.StringVar(value="Click 'Send Code to Email' to receive your verification code")
         ttk.Label(panel.body, textvariable=self.v_email_status, style="Muted.TLabel", wraplength=700).pack(anchor="w")
+        
+        return panel
 
     def _add_totp_mfa_panel(self, parent):
         """Add TOTP MFA verification panel"""
         panel = Panel(parent, "🔐 Authenticator App (TOTP)", padding=16)
-        panel.pack(fill="x", pady=(0, 14))
         
         # In production mode, offer to send TOTP code via email/SMS
         if not DEMO:
-            ttk.Label(panel.body, text="A verification code has been sent to your registered email and phone.", 
+            ttk.Label(panel.body, text="A verification code has been sent to the email or phone you selected.", 
                       style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
             ttk.Label(panel.body, text="Alternatively, enter the code from your authenticator app.", 
                       style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 10))
@@ -280,11 +339,12 @@ class EmployeePortal(PortalWindow):
         else:
             self.v_totp_status = tk.StringVar(value="Open your authenticator app and enter the current code")
         ttk.Label(panel.body, textvariable=self.v_totp_status, style="Muted.TLabel", wraplength=700).pack(anchor="w")
+        
+        return panel
 
     def _add_sms_mfa_panel(self, parent):
         """Add SMS MFA verification panel"""
         panel = Panel(parent, "📱 SMS Verification", padding=16)
-        panel.pack(fill="x", pady=(0, 14))
         
         phone = USERS[self._mfa_user].get("phone", "")
         ttk.Label(panel.body, text=f"A 6-digit code will be sent to: {phone}", 
@@ -301,6 +361,33 @@ class EmployeePortal(PortalWindow):
         
         self.v_sms_status = tk.StringVar(value="Click 'Send Code to Phone' to receive your verification code")
         ttk.Label(panel.body, textvariable=self.v_sms_status, style="Muted.TLabel", wraplength=700).pack(anchor="w")
+        
+        return panel
+    
+    def _add_biometric_mfa_panel(self, parent):
+        """Add Biometric (facial recognition) MFA verification panel"""
+        panel = Panel(parent, "🔒 Facial Recognition", padding=16)
+        
+        ttk.Label(panel.body, text="Face enrollment will begin when you check this option.", 
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
+        ttk.Label(panel.body, text="Ensure good lighting and keep your face centered in the camera.", 
+                  style="Muted.TLabel", font=(UI_FONT, 9)).pack(anchor="w", pady=(0, 10))
+        
+        # Consent for enrolling from this panel (unchecked, like the facial-recognition screen's)
+        self.v_mfa_biometric_consent = tk.BooleanVar(value=False)
+        ttk.Checkbutton(panel.body, text="I consent to biometric data collection for authentication purposes",
+                        variable=self.v_mfa_biometric_consent).pack(anchor="w", pady=(0, 10))
+        
+        button_frame = ttk.Frame(panel.body)
+        button_frame.pack(fill="x", pady=(0, 8))
+        
+        ttk.Button(button_frame, text="Start Face Enrollment", command=self._start_mfa_face_enrollment).pack(side="left")
+        ttk.Button(button_frame, text="Verify", style="Primary.TButton", command=self._verify_biometric_code).pack(side="left", padx=(10, 0))
+        
+        self.v_biometric_status = tk.StringVar(value="Ready to enroll")
+        ttk.Label(panel.body, textvariable=self.v_biometric_status, style="Muted.TLabel", wraplength=700).pack(anchor="w")
+        
+        return panel
 
     def _send_email_code(self):
         """Send email verification code"""
@@ -370,6 +457,21 @@ class EmployeePortal(PortalWindow):
                     self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
                     return
             
+            # Not the authenticator code: check the one-time code sent by email/SMS (valid 5 minutes, single use)
+            channel = getattr(self, "_sent_otp_channel", None)
+            if channel:
+                ok, msg = verify_mfa_code(self._mfa_user, channel, code)
+                if ok:
+                    label = "SMS" if channel == "sms" else "email"
+                    self._mfa_steps_completed.add(channel)
+                    self.v_totp_status.set(f"[OK] Code from {label} verified successfully!")
+                    messagebox.showinfo("Code Verified", f"[OK] Verification code from {label} verified!", parent=self)
+                    self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
+                    return
+                self.v_totp_status.set(msg)
+                messagebox.showerror("Verification Failed", msg, parent=self)
+                return
+            
             self.v_totp_status.set("Invalid code. Please try again.")
             messagebox.showerror("Verification Failed", "Invalid authenticator code", parent=self)
         except Exception as e:
@@ -389,116 +491,239 @@ class EmployeePortal(PortalWindow):
             return  # This should not be called in demo mode
         
         try:
-            user_record = USERS.get(self._mfa_user, {})
-            email = user_record.get('email')
-            phone = user_record.get('phone')
-            
-            # Generate TOTP code
-            import pyotp
-            secret = user_record.get('totp', '')
-            if not secret:
-                self.v_totp_status.set("[WARNING] No TOTP secret configured for this user")
-                return
-            
-            totp = pyotp.TOTP(secret)
-            code = totp.now()
-            
-            # Send via email and SMS
-            sent_via = []
-            
-            # Send via email
-            if email and os.environ.get('ZTNA_SMTP_HOST'):
-                try:
-                    send_production_otp_email(self._mfa_user, email, code)
-                    sent_via.append("email")
-                except Exception as e:
-                    logger.error(f"Failed to send OTP email: {e}")
-            
-            # Send via SMS
-            if phone and os.environ.get('TWILIO_ACCOUNT_SID'):
-                try:
-                    send_production_otp_sms(self._mfa_user, phone, code)
-                    sent_via.append("SMS")
-                except Exception as e:
-                    logger.error(f"Failed to send OTP SMS: {e}")
-            
-            if sent_via:
-                self.v_totp_status.set(f"[OK] Verification code resent via {' and '.join(sent_via)}")
-            else:
-                self.v_totp_status.set("[WARNING] Could not send code - email/SMS not configured")
+            sent, status = self._send_production_otp_code(resend=True)
+            self.v_totp_status.set(status)
+            if not sent:
+                messagebox.showwarning("Resend Code", status, parent=self)
         
         except Exception as exc:
             logger.error(f"Error resending production OTP: {exc}")
             self.v_totp_status.set("[WARNING] Failed to resend code")
             messagebox.showerror("Resend Failed", f"Could not resend verification code: {exc}", parent=self)
     
+    def _start_mfa_face_enrollment(self):
+        """Start facial recognition enrollment from the biometric MFA panel (the facial-recognition screen uses _start_face_enrollment)"""
+        # Prevent double-launch
+        if self._face_worker_thread is not None and self._face_worker_thread.is_alive():
+            logger.warning(f"[SIGNIN] Face enrollment already in progress for {self._mfa_user}")
+            return
+        
+        # Check the panel's own consent box
+        if not hasattr(self, 'v_mfa_biometric_consent') or not self.v_mfa_biometric_consent.get():
+            messagebox.showerror("Consent Required",
+                               "You must consent to biometric data collection before enrollment.",
+                               parent=self)
+            return
+        
+        messagebox.showinfo("Face Enrollment", 
+                          "Face enrollment will be initiated.\nKeep your face centered and well-lit.", 
+                          parent=self)
+        self.v_biometric_status.set("Face enrollment in progress...")
+        user = self._mfa_user
+        
+        # Run enrollment in separate thread
+        def mfa_enroll_thread():
+            try:
+                # Record consent in USERS
+                if user in USERS:
+                    USERS[user]["biometric_consent_given"] = True
+                    USERS[user]["biometric_consent_at"] = time.time()
+                    _persist_users()
+                
+                success, message = enroll_face_interactive(user, consent_given=True)
+                
+                # Queue result for main thread
+                self._face_progress_queue.put(("mfa_enrollment_result", success, message))
+            
+            except Exception as e:
+                logger.error(f"Face enrollment error: {e}", exc_info=True)
+                self._face_progress_queue.put(("mfa_enrollment_result", False, str(e)))
+        
+        self._drain_face_queue()
+        self._face_worker_thread = threading.Thread(target=mfa_enroll_thread, daemon=True)
+        self._face_worker_thread.start()
+        
+        # Start polling for results
+        self._poll_face_progress()
+    
+    def _verify_biometric_code(self):
+        """Verify biometric (facial recognition) authentication"""
+        try:
+            # Prevent double-launch
+            if self._face_worker_thread is not None and self._face_worker_thread.is_alive():
+                logger.warning(f"[SIGNIN] Face check already in progress for {self._mfa_user}")
+                return
+            
+            user = self._mfa_user
+            if not has_enrolled_face(user):
+                self.v_biometric_status.set("No enrolled face yet: tick the consent box and click 'Start Face Enrollment' first")
+                messagebox.showinfo("Face Enrollment Required",
+                                    "Please enroll your face first: tick the consent box and click 'Start Face Enrollment'.",
+                                    parent=self)
+                return
+            
+            self.v_biometric_status.set("Opening camera for verification...")
+            
+            # Run verification in separate thread
+            def mfa_verify_thread():
+                try:
+                    success, message = verify_face_with_liveness(user)
+                    
+                    # Queue result for main thread
+                    self._face_progress_queue.put(("mfa_verification_result", success, message))
+                
+                except Exception as e:
+                    logger.error(f"Face verification error: {e}", exc_info=True)
+                    self._face_progress_queue.put(("mfa_verification_result", False, str(e)))
+            
+            self._drain_face_queue()
+            self._face_worker_thread = threading.Thread(target=mfa_verify_thread, daemon=True)
+            self._face_worker_thread.start()
+            
+            # Start polling for results
+            self._poll_face_progress()
+        except Exception as exc:
+            messagebox.showerror("Biometric Failed", f"Face verification failed: {str(exc)}", parent=self)
+    
+    def _handle_mfa_face_result(self, kind, success, message):
+        """Handle a biometric MFA panel result in main thread: only a success marks the factor"""
+        step = "enrollment" if kind == "mfa_enrollment_result" else "verification"
+        if success:
+            logger.info(f"[SIGNIN] Biometric MFA face {step} successful for {self._mfa_user}")
+            self._mfa_steps_completed.add("biometric")
+            self._face_ok = True
+            self.v_biometric_status.set(f"[OK] Face {step} successful!")
+            messagebox.showinfo("Biometric Verified", f"[OK] Face {step} successful!", parent=self)
+            self._update_mfa_progress(USERS[self._mfa_user].get("mfa_methods", []))
+        else:
+            logger.warning(f"[SIGNIN] Biometric MFA face {step} failed for {self._mfa_user}: {message}")
+            self.v_biometric_status.set(f"⚠ Face {step} failed: {message}")
+            messagebox.showerror("Biometric Failed", f"Face {step} failed: {message}", parent=self)
+    
+    def _drain_face_queue(self):
+        """Discard results left in the face queue by an earlier worker whose poll was cancelled"""
+        try:
+            while True:
+                self._face_progress_queue.get_nowait()
+        except queue.Empty:
+            pass
+    
+    def _deliver_production_otp(self, code):
+        """Send code only to the delivery method chosen before the MFA screen (default email).
+        Returns (sent, channel label); a False return or an exception from the sender counts as a failure."""
+        user_record = USERS.get(self._mfa_user, {})
+        use_sms = getattr(self, "_otp_delivery_method", "email") == "sms"
+        channel = "SMS" if use_sms else "email"
+        try:
+            if use_sms:
+                phone = user_record.get('phone')
+                if not (phone and os.environ.get('TWILIO_ACCOUNT_SID')):
+                    logger.warning(f"OTP SMS not sent to {self._mfa_user}: no phone number or Twilio not configured")
+                    return False, channel
+                return send_production_otp_sms(self._mfa_user, phone, code) is not False, channel
+            email = user_record.get('email')
+            if not (email and os.environ.get('ZTNA_SMTP_HOST')):
+                logger.warning(f"OTP email not sent to {self._mfa_user}: no email address or SMTP not configured")
+                return False, channel
+            return send_production_otp_email(self._mfa_user, email, code) is not False, channel
+        except Exception as e:
+            logger.error(f"Failed to send production OTP via {channel}: {e}")
+            return False, channel
+    
+    def _send_production_otp_code(self, resend=False):
+        """Send a one-time code (valid 5 minutes, single use, 3 attempts) to the delivery method chosen before the MFA screen.
+        A TOTP code is valid for only about 30 seconds, so a TOTP sent by email/SMS was usually 'invalid' on arrival.
+        Returns (sent, status message)."""
+        channel = "sms" if getattr(self, "_otp_delivery_method", "email") == "sms" else "email"
+        label = "SMS" if channel == "sms" else "email"
+        user = self._mfa_user
+        if not resend:
+            # Re-opening this screen must not send a second code (or trip the 60-second resend limit and its alert)
+            with _MFA_CODE_LOCK:
+                pending = dict(_MFA_CODES.get(user, {}).get(channel) or {})
+            if pending.get("expires", 0) > time.time():
+                self._sent_otp_channel = channel
+                return True, f"[OK] A code was already sent via {label} and is still valid. Enter it below."
+        ok, msg = request_mfa_code(user, channel)
+        if ok:
+            self._sent_otp_channel = channel
+            return True, f"[OK] Verification code sent via {label}. It is valid for {MFA_CODE_EXPIRY // 60} minutes."
+        return False, f"[WARNING] Could not send the code via {label}: {msg}"
+    
     def _auto_send_production_otp(self):
-        """Automatically send TOTP code via email/SMS when MFA screen loads in production"""
+        """Automatically send a one-time code via email/SMS when MFA screen loads in production"""
         if DEMO:
             return
         
         try:
-            user_record = USERS.get(self._mfa_user, {})
-            email = user_record.get('email')
-            phone = user_record.get('phone')
-            
-            # Generate TOTP code
-            import pyotp
-            secret = user_record.get('totp', '')
-            if not secret:
-                logger.warning(f"No TOTP secret for user {self._mfa_user}")
-                return
-            
-            totp = pyotp.TOTP(secret)
-            code = totp.now()
-            
-            # Send via email and SMS
-            sent_via = []
-            
-            # Send via email
-            if email and os.environ.get('ZTNA_SMTP_HOST'):
-                try:
-                    send_production_otp_email(self._mfa_user, email, code)
-                    sent_via.append("email")
-                except Exception as e:
-                    logger.error(f"Failed to auto-send OTP email: {e}")
-            
-            # Send via SMS
-            if phone and os.environ.get('TWILIO_ACCOUNT_SID'):
-                try:
-                    send_production_otp_sms(self._mfa_user, phone, code)
-                    sent_via.append("SMS")
-                except Exception as e:
-                    logger.error(f"Failed to auto-send OTP SMS: {e}")
-            
-            if sent_via:
-                logger.info(f"Auto-sent production OTP to {self._mfa_user} via {', '.join(sent_via)}")
+            sent, status = self._send_production_otp_code()
+            if sent:
+                logger.info(f"Production one-time code ready for {self._mfa_user}: {status}")
+                self.v_totp_status.set(status)
+            else:
+                self.v_totp_status.set(f"{status} Enter the code from your authenticator app, or click 'Resend Code' to try again.")
         
         except Exception as exc:
             logger.error(f"Error auto-sending production OTP: {exc}")
+            self.v_totp_status.set("[WARNING] Could not send the verification code. Enter the code from your authenticator app, or click 'Resend Code' to try again.")
+
+    def _mfa_required_count(self, methods):
+        """ZTNA_MFA_REQUIRED_COUNT capped at the user's number of methods, or None (every method required) when unset or invalid"""
+        raw = os.environ.get("ZTNA_MFA_REQUIRED_COUNT", "").strip()
+        if not raw:
+            return None
+        try:
+            count = int(raw)
+        except ValueError:
+            count = 0
+        if count < 1:
+            logger.warning(f"Ignoring ZTNA_MFA_REQUIRED_COUNT={raw!r}: expected an integer of at least 1, so every MFA method is required")
+            return None
+        return min(count, len(methods))
 
     def _update_mfa_progress(self, required_methods):
         """Update progress indicator"""
         total = len(required_methods)
         completed = len(self._mfa_steps_completed)
+        required = self._mfa_required_count(required_methods)
+        if required is not None:  # a configured count: progress toward that many of the user's own methods
+            total = required
+            completed = min(len(self._mfa_steps_completed & set(required_methods)), required)
         self.v_mfa_progress.set(f"Progress: {completed}/{total} verification steps completed")
 
     def _complete_mfa(self):
         """Complete MFA and proceed to facial recognition (production) or sign-in (demo)"""
         required_methods = USERS[self._mfa_user].get("mfa_methods", ["totp"])
+        required = self._mfa_required_count(required_methods)
         
-        # Check all required methods are verified
-        for method in required_methods:
-            if method not in self._mfa_steps_completed:
-                messagebox.showerror("Verification Incomplete", 
-                                   f"Please complete {method.upper()} verification before continuing", 
-                                   parent=self)
+        if required is not None:
+            # A configured count: that many of the user's own methods must be verified
+            done = len(self._mfa_steps_completed & set(required_methods))
+            if done < required:
+                more = required - done
+                messagebox.showerror("Verification Incomplete",
+                                     f"Please verify {more} more method{'s' if more > 1 else ''} before continuing "
+                                     f"({done} of the {required} required are verified)",
+                                     parent=self)
                 return
+        else:
+            # Check all required methods are verified
+            for method in required_methods:
+                if method not in self._mfa_steps_completed:
+                    messagebox.showerror("Verification Incomplete", 
+                                       f"Please complete {method.upper()} verification before continuing", 
+                                       parent=self)
+                    return
         
         logger.info(f"[SIGNIN] MFA complete for {self._mfa_user}, proceeding to face recognition")
         
         # Production mode: Show facial recognition option (always show consent UI)
         if not DEMO:
+            if self._face_ok:
+                # The biometric MFA panel already checked the face: do not ask for it a second time
+                logger.info(f"[SIGNIN] Face already verified during MFA for {self._mfa_user}")
+                self._finalize_signin()
+                return
             logger.info(f"[DEBUG] Production mode detected - showing facial recognition UI")
             self._show_facial_recognition()
         else:
@@ -526,16 +751,17 @@ class EmployeePortal(PortalWindow):
         user_data = USERS[self._mfa_user]
         totp_secret = user_data.get("totp", "")
         
-        # Generate current TOTP
+        # Generate current TOTP. Replay protection (totp_ok) refuses a 30-second window that was already used, e.g. by a
+        # second sign-in within 30 seconds, which failed as "Authentication failed": use the next window in that case.
         try:
-            import hmac, struct
-            secret_bytes = base64.b32decode(totp_secret + "=" * ((8 - len(totp_secret) % 8) % 8), casefold=True)
             counter = int(time.time() // 30)
-            msg = struct.pack(">Q", counter)
-            digest = hmac.new(secret_bytes, msg, hashlib.sha1).digest()
-            offset = digest[-1] & 0x0f
-            code = struct.unpack(">I", digest[offset:offset+4])[0] & 0x7fffffff
-            otp = str(code % 1000000).zfill(6)
+            with LOCK: last_used = LAST_TOTP.get(self._mfa_user, -1)
+            if counter <= last_used:
+                counter = last_used + 1
+            if counter > int(time.time() // 30) + 1:
+                messagebox.showwarning("Sign in", "Please wait 30 seconds, then press 'Complete Sign-in' again.", parent=self)
+                return
+            otp = totp(totp_secret, counter * 30)
         except Exception as e:
             logger.error(f"[SIGNIN] Failed to generate TOTP: {e}")
             messagebox.showerror("Error", f"Failed to generate authentication code: {e}", parent=self)
@@ -544,15 +770,15 @@ class EmployeePortal(PortalWindow):
         logger.info(f"[SIGNIN] Submitting sign-in request for {self._mfa_user}")
         
         # Submit sign-in request
-        ok = self.engine.request_signin(self._mfa_user, self._mfa_password, otp, self._mfa_device, self._mfa_location)
+        ok, res = self.engine.request_signin(self._mfa_user, self._mfa_password, otp, self._mfa_device, self._mfa_location)
         if ok:
             logger.info(f"[SIGNIN] Sign-in request submitted successfully for {self._mfa_user}")
-            self.request_id = ok  # request_signin returns the request_id on success
+            self.request_id = res  # request_signin returns (True, request_id) or (False, message)
             self.app.refresh_hub()
             self._show_waiting()
         else:
-            logger.error(f"[SIGNIN] Sign-in request failed for {self._mfa_user}")
-            messagebox.showerror("Sign-in failed", "Could not submit sign-in request", parent=self)
+            logger.error(f"[SIGNIN] Sign-in request failed for {self._mfa_user}: {res}")
+            messagebox.showerror("Sign-in failed", res, parent=self)
     
     def _show_facial_recognition(self):
         """Step 3 (Production only): Facial recognition with liveness detection"""
@@ -682,15 +908,6 @@ class EmployeePortal(PortalWindow):
     
     def _skip_facial_recognition_with_audit(self):
         """Skip facial recognition with audit logging"""
-        logger.warning(f"[SIGNIN] Face recognition skipped by {self._mfa_user}")
-        
-        # Audit log the skip
-        try:
-            audit(user=self._mfa_user, device=self._mfa_device, resource="face-verification", 
-                  decision="DENY", reasons=["Face verification skipped by user"])
-        except Exception as e:
-            logger.error(f"Failed to audit face skip: {e}")
-        
         result = messagebox.askyesno(
             "Skip Facial Recognition",
             "Are you sure you want to skip facial recognition?\n\n"
@@ -702,6 +919,15 @@ class EmployeePortal(PortalWindow):
         )
         
         if result:
+            logger.warning(f"[SIGNIN] Face recognition skipped by {self._mfa_user}")
+            
+            # Audit log the skip, only once the employee has confirmed it
+            try:
+                audit(user=self._mfa_user, device=self._mfa_device, resource="face-verification", 
+                      decision="DENY", reasons=["Face verification skipped by user"])
+            except Exception as e:
+                logger.error(f"Failed to audit face skip: {e}")
+            
             # Set face_ok to False (skipped, not completed)
             self._face_ok = False
             self._finalize_signin()
@@ -743,6 +969,7 @@ class EmployeePortal(PortalWindow):
                 logger.error(f"Face enrollment error: {e}", exc_info=True)
                 self._face_progress_queue.put(("enrollment_result", False, str(e)))
         
+        self._drain_face_queue()
         self._face_worker_thread = threading.Thread(target=enroll_thread, daemon=True)
         self._face_worker_thread.start()
         
@@ -764,10 +991,15 @@ class EmployeePortal(PortalWindow):
                     success, message = args
                     self._handle_verification_result(success, message)
                     return
+                
+                elif msg_type in ("mfa_enrollment_result", "mfa_verification_result"):
+                    success, message = args
+                    self._handle_mfa_face_result(msg_type, success, message)
+                    return
         
         except queue.Empty:
             # Queue empty, check again in 100ms
-            self.after(100, self._poll_face_progress)
+            self._schedule("face_poll", 100, self._poll_face_progress)
     
     def _handle_enrollment_result(self, success, message):
         """Handle enrollment result in main thread"""
@@ -777,7 +1009,7 @@ class EmployeePortal(PortalWindow):
             self._face_ok = True
             
             # Proceed to finalize (no second verification needed after enrollment)
-            self.after(1000, self._finalize_signin)
+            self._schedule("finalize", 1000, self._finalize_signin)
         else:
             logger.warning(f"[SIGNIN] Face enrollment failed for {self._mfa_user}: {message}")
             self.v_face_status.set(f"⚠ Enrollment failed: {message}")
@@ -809,6 +1041,7 @@ class EmployeePortal(PortalWindow):
                 logger.error(f"Face verification error: {e}", exc_info=True)
                 self._face_progress_queue.put(("verification_result", False, str(e)))
         
+        self._drain_face_queue()
         self._face_worker_thread = threading.Thread(target=verify_thread, daemon=True)
         self._face_worker_thread.start()
         
@@ -823,7 +1056,7 @@ class EmployeePortal(PortalWindow):
             self._face_ok = True
             
             # Proceed to finalize
-            self.after(1000, self._finalize_signin)
+            self._schedule("finalize", 1000, self._finalize_signin)
         else:
             logger.warning(f"[SIGNIN] Face verification failed for {self._mfa_user}: {message}")
             self.v_face_status.set(f"⚠ Verification failed: {message}")
@@ -887,7 +1120,11 @@ class EmployeePortal(PortalWindow):
         except StateStoreError:                    # a transient database error must not end the loop: keep waiting and retry
             self.v_elapsed.set("Cannot reach the sign-in service right now; retrying…")
             self._schedule("poll", 2000, self._poll); return
-        if not row: self._show_login(); return
+        if not row:
+            messagebox.showwarning("Sign-in request not found",
+                                   "Your sign-in request could not be found, so it can no longer be approved. Please sign in again.",
+                                   parent=self)
+            self._show_login(); return
         st = row["status"]
         if st == "pending":
             self.v_elapsed.set(f"Waiting {int(time.time() - row['ts'])} s · requests expire after {SIGNIN_REQUEST_TTL // 60} minutes")
@@ -909,6 +1146,7 @@ class EmployeePortal(PortalWindow):
 
     # ---- workspace
     def _show_workspace(self):
+        """Display employee workspace with available resources after successful sign-in"""
         self._session_warning_shown = False                       # a new session: the "about to expire" prompt may show again
         self._clear()
         sid, sess = self.engine.session
@@ -1093,14 +1331,18 @@ class EmployeePortal(PortalWindow):
         except Exception as e:
             logger.error(f"Error handling remote notification (employee): {e}")
     
+    def _refresh_session(self):
+        """Re-run the live session check now (_tick then reschedules itself every second)"""
+        self._schedule("tick", 0, self._tick)
+    
     def _safe_refresh_session(self):
         """Safe session refresh wrapper that handles exceptions"""
         try:
             if self.winfo_exists() and self.engine.session:
                 # Refresh session-related UI elements
                 self._refresh_session()
-        except (tk.TclError, sqlite3.Error) as e:
-            logger.warning(f"Session refresh error: {e}")
+        except Exception as e:
+            logger.warning(f"Session refresh error: {e}", exc_info=True)
 
     def close(self):
         # Stop notification client

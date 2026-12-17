@@ -191,6 +191,8 @@ def audit(**kw):
                 enhanced_detect_alerts(kw)
             except (NameError, AttributeError):
                 detect_alerts(kw)
+            except Exception as exc:                 # alerting must never fail a request whose audit entry is already written
+                logger.error("alert detection failed: %s", exc)
 
 def _read_anchor_snapshot(path):
     try:
