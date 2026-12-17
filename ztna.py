@@ -63,7 +63,6 @@ _SOURCE_PARTS = (
     "11_decision_explanations.py",
     "12_approval_queues.py",
     "13_desktop_engine.py",
-    "14_legacy_gui_unused.py",
     "15_enterprise_setup.py",
     "16_enterprise_security.py",
     "17_enterprise_routes.py",
