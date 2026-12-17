@@ -485,8 +485,6 @@ def verify_face_with_liveness(username):
             str(worker_path),
             "verify",
             username,
-            embedding_file,  # Path to temp file with embedding
-            challenges_file  # Path to temp file with challenges
         ]
         
         # Create temporary files with the sensitive data
@@ -505,14 +503,13 @@ def verify_face_with_liveness(username):
                 json.dump(challenges, f)
                 challenges_file = f.name
             
-            cmd = [
-                sys.executable,
-                str(worker_path),
-                "verify",
-                username,
-                embedding_file,
-                challenges_file
-            ]
+            # Add temp file paths to command
+            cmd.append(embedding_file)
+            cmd.append(challenges_file)
+        
+        except Exception as e:
+            logger.error(f"Failed to create temporary files for face verification: {e}")
+            return False, "Failed to prepare verification data"
         
         process = subprocess.Popen(
             cmd,
