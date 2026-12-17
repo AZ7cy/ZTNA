@@ -14,6 +14,9 @@ certs/
 *.pem
 .env
 .env.*
+!.env.example
+!.env.mediapipe.example
+!.env.production.example
 .env.production
 .env.demo
 .env.mediapipe
