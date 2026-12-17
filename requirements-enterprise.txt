@@ -16,3 +16,6 @@ websockets>=11.0
 
 # Windows Hello facial recognition (no additional dependencies - built into Windows)
 # Note: Facial recognition uses Windows Hello API (Windows 10/11 only)
+
+# Configuration management
+python-dotenv>=1.0.0

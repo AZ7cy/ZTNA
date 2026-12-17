@@ -16,6 +16,7 @@ certs/
 .env.*
 .env.production
 .env.demo
+.env.mediapipe
 selftest_data/
 desktop_gui_preferences.json
 test_twilio.py

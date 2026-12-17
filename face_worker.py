@@ -4,14 +4,21 @@ Face recognition worker process - runs separately from main GUI
 Communicates via JSON lines on stdout
 
 Uses MediaPipe Tasks API (0.10.30+) for facial landmarks and liveness detection
+
+Configuration loaded from environment variables (see .env.mediapipe.example)
 """
 import sys
 import json
 import time
+import os
 import numpy as np
 import cv2
 import mediapipe as mp
 from pathlib import Path
+from dotenv import load_dotenv
+
+# Load environment variables from .env.mediapipe
+load_dotenv('.env.mediapipe')
 
 # MediaPipe Tasks imports (0.10.30+)
 try:
@@ -22,14 +29,27 @@ try:
 except ImportError:
     MEDIAPIPE_TASKS_AVAILABLE = False
 
-# Configuration
-SIMILARITY_THRESHOLD = 0.363  # SFace recommended threshold
-EYE_AR_THRESHOLD = 0.21  # Eye aspect ratio for blink detection
-HEAD_YAW_THRESHOLD = 20  # Degrees for head turn detection
-HEAD_PITCH_THRESHOLD = 15  # Degrees for head tilt detection
-MIN_FACE_SIZE = 100  # Minimum face size in pixels
-ENROLLMENT_FRAMES_PER_POSE = 5  # Frames to capture per pose
-VERIFICATION_MATCH_FRAMES = 3  # Must match this many frames at start and end
+# Configuration - Load from environment variables with defaults
+SIMILARITY_THRESHOLD = float(os.getenv('MEDIAPIPE_SIMILARITY_THRESHOLD', '0.363'))
+EYE_AR_THRESHOLD = float(os.getenv('MEDIAPIPE_EYE_AR_THRESHOLD', '0.21'))
+HEAD_YAW_THRESHOLD = float(os.getenv('MEDIAPIPE_HEAD_YAW_THRESHOLD', '20'))
+HEAD_PITCH_THRESHOLD = float(os.getenv('MEDIAPIPE_HEAD_PITCH_THRESHOLD', '15'))
+MIN_FACE_SIZE = int(os.getenv('MEDIAPIPE_MIN_FACE_SIZE', '100'))
+ENROLLMENT_FRAMES_PER_POSE = int(os.getenv('MEDIAPIPE_ENROLLMENT_FRAMES_PER_POSE', '5'))
+VERIFICATION_MATCH_FRAMES = int(os.getenv('MEDIAPIPE_VERIFICATION_MATCH_FRAMES', '3'))
+
+# Timeouts
+ENROLLMENT_STAGE_TIMEOUT = int(os.getenv('MEDIAPIPE_ENROLLMENT_STAGE_TIMEOUT', '20'))
+ENROLLMENT_TOTAL_TIMEOUT = int(os.getenv('MEDIAPIPE_ENROLLMENT_TOTAL_TIMEOUT', '90'))
+VERIFICATION_TOTAL_TIMEOUT = int(os.getenv('MEDIAPIPE_VERIFICATION_TOTAL_TIMEOUT', '60'))
+
+# Model paths
+MODEL_FACE_DETECTION = os.getenv('MEDIAPIPE_MODEL_FACE_DETECTION', 'models/face_detection_yunet_2023mar.onnx')
+MODEL_FACE_RECOGNITION = os.getenv('MEDIAPIPE_MODEL_FACE_RECOGNITION', 'models/face_recognition_sface_2021dec.onnx')
+MODEL_FACE_LANDMARKER = os.getenv('MEDIAPIPE_MODEL_FACE_LANDMARKER', 'models/face_landmarker.task')
+
+# Debug settings
+DEBUG_LOGGING = os.getenv('MEDIAPIPE_DEBUG_LOGGING', '0') == '1'
 
 def log_progress(stage, message, progress=0):
     """Send progress update to parent process"""
@@ -167,7 +187,7 @@ def detect_blink(landmarks, left_eye_indices, right_eye_indices):
 
 def load_face_detector():
     """Load YuNet face detector"""
-    model_path = Path(__file__).parent / "models" / "face_detection_yunet_2023mar.onnx"
+    model_path = Path(__file__).parent / MODEL_FACE_DETECTION
     if not model_path.exists():
         raise RuntimeError(f"Face detection model not found: {model_path}")
     
@@ -183,7 +203,7 @@ def load_face_detector():
 
 def load_face_recognizer():
     """Load SFace face recognizer"""
-    model_path = Path(__file__).parent / "models" / "face_recognition_sface_2021dec.onnx"
+    model_path = Path(__file__).parent / MODEL_FACE_RECOGNITION
     if not model_path.exists():
         raise RuntimeError(f"Face recognition model not found: {model_path}")
     
@@ -199,7 +219,7 @@ def initialize_face_landmarker():
         return None
     
     try:
-        model_path = Path(__file__).parent / "models" / "face_landmarker.task"
+        model_path = Path(__file__).parent / MODEL_FACE_LANDMARKER
         
         if not model_path.exists():
             return None  # Model not available, return None for fallback
@@ -217,6 +237,8 @@ def initialize_face_landmarker():
         return landmarker
     except Exception as e:
         # Model not available or error loading - return None for fallback
+        if DEBUG_LOGGING:
+            log_progress("warning", f"Failed to initialize FaceLandmarker: {str(e)}", 0)
         return None
 
 def get_landmarks_from_image(landmarker, frame):
@@ -329,8 +351,8 @@ def enroll_face(username):
         frame_count = 0
         start_time = time.time()
         stage_start_time = time.time()
-        MAX_TOTAL_TIME = 90  # 90 seconds total timeout
-        MAX_STAGE_TIME = 20  # 20 seconds per stage timeout
+        MAX_TOTAL_TIME = ENROLLMENT_TOTAL_TIMEOUT  # Configurable timeout
+        MAX_STAGE_TIME = ENROLLMENT_STAGE_TIMEOUT  # Configurable timeout per stage
         
         while current_stage < len(stages):
             # Check timeouts
