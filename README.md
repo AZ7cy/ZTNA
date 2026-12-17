@@ -38,7 +38,7 @@ START_PRODUCTION_GUI.bat
 START_PRODUCTION.bat
 ```
 
-See **[PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md)** for the complete production guide.
+The sections below describe production sign-in, manager credentials, devices and alert settings.
 
 ## Installation
 
