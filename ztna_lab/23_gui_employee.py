@@ -104,11 +104,16 @@ class EmployeePortal(PortalWindow):
         
         logger.info(f"[SIGNIN] Step 1 complete, proceeding to MFA (methods: {mfa_methods})")
         
-        # Production mode: Show OTP delivery method choice before MFA
-        if not DEMO and "totp" in mfa_methods:
+        if DEMO:
+            # Demo accounts are fake users with no real mailbox, phone or authenticator app: no extra verification
+            # step; the password is checked and the request goes straight to the manager for approval
+            logger.info(f"[SIGNIN] Demo account {user}: skipping email/app verification")
+            self._finalize_signin()
+        elif "totp" in mfa_methods:
+            # Production mode: Show OTP delivery method choice before MFA
             self._show_otp_delivery_choice(mfa_methods)
         else:
-            # Demo mode or no TOTP: Go directly to MFA verification
+            # Production without TOTP: Go directly to MFA verification
             self._show_mfa_verification(mfa_methods)
 
     def _show_otp_delivery_choice(self, mfa_methods):
