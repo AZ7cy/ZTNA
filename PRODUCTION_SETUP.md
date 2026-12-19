@@ -8,7 +8,7 @@ Step-by-step setup of ZTNA production mode for a new manager. Everything you cre
 - Python 3.10 or newer from python.org, with the Tk/Tcl component
 - In this folder: `python -m pip install -r requirements-enterprise.txt`
   (MediaPipe must be 0.10.33 or newer; the face models are already in `models/`)
-- Optional: a Gmail account for email codes and alerts, and a Twilio account for SMS
+- Optional: a Gmail account for email codes and alerts, and a Twilio account (or two) for SMS and WhatsApp
 
 ## 2. Run the setup wizard
 
@@ -41,6 +41,8 @@ ZTNA_MANAGER_PASSWORD=choose-a-strong-password
 ZTNA_MANAGER_LOGIN_ENABLED=1
 ```
 
+Do not reuse the demo manager password from the README: it is public, so anyone who has read it could open your manager console.
+
 **Email (codes and alerts).** For Gmail: turn on 2-Step Verification for the Google account, create an **App password** (Google Account > Security > App passwords) and paste the 16 characters without spaces:
 
 ```
@@ -64,6 +66,36 @@ ZTNA_ALERT_PHONES=+911234567890
 ```
 
 `python check_twilio_account.py` shows what your Twilio account still needs.
+
+Employee phone numbers typed without `+` (for example `9876543210`) get the default country code:
+
+```
+ZTNA_DEFAULT_COUNTRY_CODE=+91
+```
+
+**Second Twilio account (optional).** When all three lines are set, this account is tried first for alerts and sign-in codes; the account above becomes the fallback:
+
+```
+TWILIO_SECONDARY_ACCOUNT_SID=your-second-account-sid
+TWILIO_SECONDARY_AUTH_TOKEN=your-second-auth-token
+TWILIO_SECONDARY_FROM_NUMBER=+1XXXXXXXXXX
+```
+
+**WhatsApp codes (optional).** Employees can then choose WhatsApp for their sign-in code. For testing, use the Twilio sandbox sender: each employee first sends the sandbox join code (shown in Twilio Console > Messaging > Try it out > Send a WhatsApp message) from their WhatsApp to +1 415 523 8886. For real use, register your own WhatsApp sender and get an authentication template approved, then put its Content SID (`HX...`) here:
+
+```
+TWILIO_WHATSAPP_FROM=+14155238886
+TWILIO_SECONDARY_WHATSAPP_FROM=+14155238886
+TWILIO_WHATSAPP_CONTENT_SID=
+```
+
+**Alert IP and location.** Alert emails and SMS show this computer's public IP and its city, looked up online (ipify, ipapi.co, ipwho.is). To turn the lookup off:
+
+```
+ZTNA_ALERT_IP_LOOKUP=0
+```
+
+`.env.example` lists all of these settings.
 
 **Sign-in strictness.**
 
@@ -101,7 +133,7 @@ Roles decide which applications an employee can request: wiki (all roles), HR da
 ## 6. Employee sign-in
 
 1. Choose the account and device, then enter the password.
-2. Choose **Email** or **SMS** for the one-time code.
+2. Choose **Email**, **SMS** or **WhatsApp** for the one-time code (WhatsApp appears only when it is configured and the account has a phone number).
 3. Enter the 6-digit code (valid 5 minutes, single use, 3 attempts; **Resend Code** after 60 seconds) or the current code from the authenticator app, tick the method(s) and click **Complete Sign-in**.
 4. Face recognition. The first time, the employee gives consent and enrolls: look straight, turn the head to their left, turn it to their right, then blink. Each step must be done within 20 seconds, or enrollment fails and can be retried. Later sign-ins check the face plus two random liveness challenges (blink, turn left, turn right). Press ESC in the camera window to cancel.
 5. The request appears in the manager's **Sign-in requests** tab; after approval the employee's workspace opens.
@@ -110,7 +142,10 @@ For a test account only, add `"verification_exempt": true` to that account in `p
 
 ## 7. Alerts
 
-With email/SMS enabled, the manager receives 20 alert types by email and SMS (failed and successful manager logins, brute force, failed employee sign-ins, MFA failures, face failures, role changes, multi-device use, privilege escalation, scanning, first access to sensitive apps). Nine more appear only in the manager console's Alerts tab. The same alert for the same user is sent at most once a minute. See the README for the full list.
+With email/SMS enabled, the manager receives 21 alert types by email and SMS (failed and successful manager logins, brute force, failed employee sign-ins, MFA failures, face failures, role changes, multi-device use, privilege escalation, scanning, first access to sensitive apps, off-hours access). Nine more appear only in the manager console's Alerts tab. The same alert for the same user is sent at most once a minute. See the README for the full list.
+
+- **Email:** alert type, severity and time; the user, role and name; device; IP address and location; recent failed sign-ins; password status; and the details.
+- **SMS:** one 160-character message with the severity, alert type and who triggered it, plus the device, IP and city while they fit.
 
 ## 8. Server mode (optional)
 
@@ -132,4 +167,7 @@ With email/SMS enabled, the manager receives 20 alert types by email and SMS (fa
 | Code says invalid or expired | Codes last 5 minutes and work once; click **Resend Code** (after 60 seconds) and use the newest code. Authenticator codes need the phone's clock to be correct. |
 | No email arrives | Check the Gmail app password (no spaces), `ZTNA_SMTP_HOST=smtp.gmail.com`, port 587, and the spam folder. |
 | No SMS arrives | `TWILIO_FROM_NUMBER` must be your Twilio number; trial accounts only reach verified numbers. Choose Email meanwhile. |
+| SMS shows "delivered" in Twilio but is not in the inbox | Phones often file messages from foreign numbers as spam: check the spam/blocked folder, mark it "Not spam" and save the sender as a contact. |
+| Twilio error 20003 ("not active" or "compliance profile is not approved") | The Twilio account is suspended or its identity check is unfinished: contact Twilio support, or complete the KYC in Console > Trust Hub. |
+| WhatsApp code fails with Twilio error 63015 | The employee has not joined the sandbox: send the join code from their WhatsApp to +1 415 523 8886 (it lasts 72 hours). |
 | Camera not available | Close other apps using the camera, check `pip show mediapipe` is 0.10.33 or newer, and that `models/` contains the three model files. With `ZTNA_FACE_REQUIRED=0` employees can skip the face step. |

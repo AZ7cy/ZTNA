@@ -41,7 +41,6 @@ with explicit objects; that is a larger refactor that can now be done one part a
 | `11_decision_explanations.py` | plain-English access decisions and demo resource previews |
 | `12_approval_queues.py` | sign-in approval queue and temporary application exceptions |
 | `13_desktop_engine.py` | `DesktopZTNA`, the engine adapter used by the desktop portals |
-| `14_legacy_gui_unused.py` | previous single-window Tk GUI (`LegacyApp`); no entry point uses it |
 | `15_enterprise_setup.py` | optional FastAPI enterprise API: imports, settings, database models, replay and rate limits |
 | `16_enterprise_security.py` | enterprise API: SIEM outbox, lifespan, middleware, OIDC identity, enterprise audit chain |
 | `17_enterprise_routes.py` | enterprise API: policy decisions, routes, reverse proxy, Suricata ingestion |
@@ -53,8 +52,16 @@ with explicit objects; that is a larger refactor that can now be done one part a
 | `23_gui_employee.py` | desktop GUI: employee portal |
 | `24_gui_siem_dashboard.py` | desktop GUI: SIEM data layer, charts and the manager Dashboard tab |
 | `25_gui_manager.py` | desktop GUI: manager console |
-| `26_gui_launcher.py` | desktop GUI: launcher (hub) window |
-| `27_main.py` | command-line entry point `main()` |
+| `25a_gui_user_management.py` | desktop GUI: the manager console's Add User and Edit User dialogs |
+| `26_gui_launcher.py` | desktop GUI: launcher (hub) window and the Demo/Production mode window |
+| `27_main.py` | command-line entry point `main()` and the production environment loader |
+| `28_mfa_extended.py` | sign-in code delivery: email codes, Twilio account selection (second account first), SMS and WhatsApp sending, phone number formatting, biometric flags |
+| `28a_mfa_verification.py` | one-time sign-in codes: generation, sending by email, SMS or WhatsApp, 5-minute expiry, 3 attempts, 60-second resend limit |
+| `28b_mfa_alerts.py` | MFA and manager-login alert detection (repeated failures, method switching, unusual hours, brute force) |
+| `29_alert_notifications.py` | alert delivery by email, SMS and webhook: alert context (device, IP, location), email layout, one-segment SMS, background worker |
+| `30_enhanced_alerts.py` | behaviour alerts after each access decision: off-hours access, multiple devices, privilege escalation, resource scanning |
+| `30_notification_server.py` | WebSocket server that pushes GUI events to connected manager and employee windows |
+| `31_facial_recognition.py` | face consent, enrollment and verification with liveness challenges; the camera work runs in `face_worker.py` |
 
 Parts 16 and 17 start with `if FASTAPI_AVAILABLE:` because they continue the optional enterprise block that
 part 15 opens; without the enterprise dependencies they define nothing (part 17's `else:` adds the fallbacks).

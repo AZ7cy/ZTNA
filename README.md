@@ -62,14 +62,14 @@ See **[PRODUCTION_SETUP.md](PRODUCTION_SETUP.md)** for the step-by-step producti
 ### 🚀 Production Mode
 - **Purpose:** Real-world deployments
 - **Users:** Real accounts created with `python setup_production.py` (and the manager console's Users tab)
-- **Sign-in:** Password, a one-time code by email or SMS (or an authenticator app), face recognition with liveness checks, then manager approval
+- **Sign-in:** Password, a one-time code by email, SMS or WhatsApp (or an authenticator app), face recognition with liveness checks, then manager approval
 - **Network:** Network-ready (configurable binding)
 - **Data:** Stored in `production_data/`
 - **Setup:** Run `python setup_production.py` wizard
 
 Features:
-- ✅ Multi-factor authentication in production (email/SMS one-time codes, authenticator app, face recognition with liveness)
-- ✅ Real-time security alerts (29 alert types, see below)
+- ✅ Multi-factor authentication in production (email/SMS/WhatsApp one-time codes, authenticator app, face recognition with liveness)
+- ✅ Real-time security alerts (30 alert types, see below)
 - ✅ Email/SMS/Webhook notifications
 - ✅ Zero Trust access control
 - ✅ Tamper-evident audit chain
@@ -107,7 +107,7 @@ These are for the isolated desktop demonstration only. **Production mode has no 
 **Production mode:**
 
 1. Username, password and registered device.
-2. Choose how to receive the code: **Email** or **SMS**.
+2. Choose how to receive the code: **Email**, **SMS** or **WhatsApp**. WhatsApp is offered only when a Twilio WhatsApp sender is configured and the account has a phone number; it delivers the phone (SMS) code.
 3. Enter the 6-digit one-time code (valid 5 minutes, single use, 3 attempts; **Resend Code** after 60 seconds) or a code from the authenticator app. `ZTNA_MFA_REQUIRED_COUNT` sets how many of the account's methods must be verified (unset = all of them).
 4. Face recognition. The first time, the employee gives consent and enrolls: look straight, turn the head left, turn it right, then blink. Later sign-ins check the face and two random liveness challenges (blink, turn left or turn right). With `ZTNA_FACE_REQUIRED=0` the employee may skip this step; the skip is recorded in the audit log.
 5. The manager approves the request and the workspace opens.
@@ -163,11 +163,21 @@ Alerts go to the manager console and, when enabled, to email and SMS. Configure 
 
 - Email: `ZTNA_ALERT_EMAIL_ENABLED=1`, `ZTNA_SMTP_HOST`, `ZTNA_SMTP_PORT`, `ZTNA_SMTP_USER`, `ZTNA_SMTP_PASS`, `ZTNA_EMAIL_FROM`, `ZTNA_ALERT_EMAILS`
 - SMS (Twilio): `ZTNA_ALERT_SMS_ENABLED=1`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` (a number you own in Twilio), `ZTNA_ALERT_PHONES`
+- Second Twilio account (optional): `TWILIO_SECONDARY_ACCOUNT_SID`, `TWILIO_SECONDARY_AUTH_TOKEN`, `TWILIO_SECONDARY_FROM_NUMBER`. When set, it is tried first and the first account is the fallback, for alerts and for employee sign-in codes.
+- WhatsApp sign-in codes (optional): `TWILIO_WHATSAPP_FROM` and/or `TWILIO_SECONDARY_WHATSAPP_FROM` (`+14155238886` is the Twilio sandbox), and `TWILIO_WHATSAPP_CONTENT_SID` for an approved authentication template outside the sandbox
+- `ZTNA_DEFAULT_COUNTRY_CODE` (e.g. `+91`) is added to phone numbers typed without `+`
+- `ZTNA_ALERT_IP_LOOKUP=0` turns off the online lookup of this computer's public IP and city
 - Webhook (optional): `ZTNA_ALERT_WEBHOOK`
 
-Each email shows the alert, the user and their role, the device, and the details; untrusted text is escaped. The same alert for the same user and severity is sent at most once a minute; repeats still appear in the console.
+`.env.example` lists every setting with placeholder values.
 
-**Sent by email and SMS (20):** MANAGER_LOGIN_FAILED, MANAGER_LOGIN / MANAGER_LOGIN_SUCCESS, MANAGER_BRUTE_FORCE, MANAGER_LOGIN_UNUSUAL_HOUR, FAILED_LOGIN, MFA_FAILURE (web and desktop step-up), MFA_REPEATED_FAILURES, MFA_MAX_ATTEMPTS_EXCEEDED, MFA_METHOD_SWITCHING, MFA_RATE_LIMITED, MFA_UNUSUAL_HOUR, FACE_VERIFY_FAILED, USER_ROLE_CHANGED, MULTIPLE_DEVICE_ACCESS, RAPID_DEVICE_SWITCH, PRIVILEGE_ESCALATION_ATTEMPT, REPEATED_ACCESS_ATTEMPTS, ADMIN_ACCESS_ATTEMPT, RAPID_RESOURCE_SCANNING, FIRST_TIME_SENSITIVE_ACCESS.
+Each email shows the alert type, severity and time; the user, their role and name; the device; the IP address and location; recent failed sign-ins; the password status; and the details. Device, IP and sign-in zone are captured when the alert fires (from the alert, the user's session, the sign-in in progress, or the user's registered device). For desktop sign-ins the IP is this computer's LAN and public address, and the location is the city of the public IP (looked up online, approximate). Untrusted text is escaped.
+
+Each SMS is one 160-character message: severity, alert type and who triggered it (with their role), plus the device, IP and city while they fit. The full details are in the email.
+
+The same alert for the same user and severity is sent at most once a minute; repeats still appear in the console.
+
+**Sent by email and SMS (21):** MANAGER_LOGIN_FAILED, MANAGER_LOGIN / MANAGER_LOGIN_SUCCESS, MANAGER_BRUTE_FORCE, MANAGER_LOGIN_UNUSUAL_HOUR, FAILED_LOGIN, MFA_FAILURE (web and desktop step-up), MFA_REPEATED_FAILURES, MFA_MAX_ATTEMPTS_EXCEEDED, MFA_METHOD_SWITCHING, MFA_RATE_LIMITED, MFA_UNUSUAL_HOUR, FACE_VERIFY_FAILED, USER_ROLE_CHANGED, MULTIPLE_DEVICE_ACCESS, RAPID_DEVICE_SWITCH, PRIVILEGE_ESCALATION_ATTEMPT, REPEATED_ACCESS_ATTEMPTS, ADMIN_ACCESS_ATTEMPT, RAPID_RESOURCE_SCANNING, FIRST_TIME_SENSITIVE_ACCESS, OFF_HOURS_ACCESS.
 
 **Manager console only (9):** HIGH_RISK_ACCESS_DENIED, ELEVATED_RISK_REQUEST, SEGMENT_VIOLATION, REPEATED_DENIALS, BRUTE_FORCE_SUSPECTED, SHIFT_VIOLATION, IMPOSSIBLE_TRAVEL, EXTRA_ACCESS_REQUEST, EXTRA_ACCESS_PATTERN.
 
@@ -188,7 +198,7 @@ This is a **desktop lab/simulation**, not a production-ready remote access gatew
 
 Because the desktop GUI is standalone and intentionally does not run a network service, windows opened from one launcher share live state, but a separate launcher on another laptop does not. Cross-laptop live operation requires a shared authenticated backend over the LAN or a central service; it cannot be achieved by a standalone GUI alone.
 
-This package does **not** yet implement cross-laptop synchronization or a persistent manager account store with mandatory manager TOTP. Device blocks are in-memory for the current process; use the database-backed enterprise/admin control plane for persistent production enforcement.
+This package does **not** yet implement cross-laptop synchronization or a persistent manager account store with mandatory manager TOTP: the manager console signs in with a username and password only. Device blocks are in-memory for the current process; use the database-backed enterprise/admin control plane for persistent production enforcement.
 
 ## Source layout
 

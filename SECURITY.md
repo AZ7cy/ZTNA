@@ -29,31 +29,35 @@ We will respond to security reports within 7 days and work with you to address t
 
 ### Demo Mode Warnings
 
-- Demo mode uses fixed credentials and simplified crypto for ease of setup
+- Demo mode uses a fixed manager login and generated passwords for 20 fake users, with no email, SMS, authenticator or face step
 - Do NOT deploy demo mode to production or expose it to untrusted networks
-- Demo credentials (`Ztna`/`Ztna123`) are publicly documented
+- Demo manager credentials (`Ztna`/`Ztna123`) are publicly documented
 
 ### Production Deployment
 
 For production use:
 
 1. Set `ZTNA_DEMO=0`
-2. Configure strong `ZTNA_ADMIN_KEY` (32+ characters)
-3. Configure strong `ZTNA_AUDIT_ANCHOR_KEY` (32+ characters)
-4. Use proper OIDC/Keycloak integration instead of local auth
-5. Deploy behind TLS termination (nginx, Traefik)
-6. Enable `ZTNA_ADMIN_REQUIRE_MTLS=1` for admin API
-7. Use PostgreSQL instead of SQLite for the enterprise audit chain
-8. Configure proper firewall rules and network isolation
-9. Regular security audits and penetration testing
-10. Monitor audit logs and SIEM integrations
+2. Set your own `ZTNA_MANAGER_USER` and `ZTNA_MANAGER_PASSWORD`; never reuse the public demo password
+3. Configure strong `ZTNA_ADMIN_KEY` (32+ characters)
+4. Configure strong `ZTNA_AUDIT_ANCHOR_KEY` (32+ characters)
+5. Use proper OIDC/Keycloak integration instead of local auth
+6. Deploy behind TLS termination (nginx, Traefik)
+7. Enable `ZTNA_ADMIN_REQUIRE_MTLS=1` for admin API
+8. Use PostgreSQL instead of SQLite for the enterprise audit chain
+9. Configure proper firewall rules and network isolation
+10. Regular security audits and penetration testing
+11. Monitor audit logs and SIEM integrations
+12. Keep `.env.production` and `production_data/` private (both are ignored by git); revoke and replace any password, app password or Twilio token that was exposed
 
 ### Known Limitations
 
-- The desktop GUI manager login does not use MFA in demo mode
+- The manager console signs in with a username and password only, in both modes (no manager MFA)
 - In-memory device blocks are not persistent across restarts (use enterprise API for production)
-- SQLite audit chain is suitable for single-instance demos only
-- File-based session storage is demo-only; use Redis or database-backed sessions for production
+- The local audit chain (`audit.jsonl` with anchor files) has a single writer: run one program instance per data folder
+- Sessions, sign-in requests and alerts are stored in a local SQLite database, so state is not shared between computers
+- Alert emails and SMS look up this computer's public IP and city with online services (ipify, ipapi.co, ipwho.is); set `ZTNA_ALERT_IP_LOOKUP=0` to disable
+- SMS and WhatsApp delivery depend on the Twilio account and the carrier; some phones file the messages as spam
 
 ## Security Features
 
@@ -64,7 +68,10 @@ This implementation includes:
 - **Cryptographic verification** of all audit records on startup and before mutations
 - **Rate limiting and throttling** with exponential backoff
 - **Device posture validation** before access decisions
-- **MFA (TOTP)** with encrypted secret storage
+- **MFA**: authenticator app (TOTP) with encrypted secret storage, and one-time codes by email, SMS or WhatsApp (5 minutes, single use, 3 attempts)
+- **Face recognition** with liveness challenges in production sign-in
+- **Manager approval** of every employee sign-in
+- **Security alerts** by email, SMS and webhook, plus the manager console
 - **Signed HTTP requests** with body integrity verification
 - **Context-aware risk scoring**
 
