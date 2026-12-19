@@ -13,6 +13,51 @@ BLUE_TEXT, BLUE_MUTED, WHITE = "#0b2a63", "#4b6aa3", "#ffffff"
 UI_FONT = "Segoe UI"
 
 
+def apply_ztna_window_icon(root):
+    """Replace Tk's feather icon with the ZTNA logo in the title bar and taskbar of `root` and of every window and
+    dialog opened from it. Never raises: without Pillow or the logo file the default icon simply stays."""
+    try:
+        import tempfile
+        from PIL import Image, ImageTk
+        base = os.path.dirname(os.path.abspath(globals().get("__file__") or os.path.join(os.getcwd(), "ztna.py")))
+        logo_path = next((p for p in (os.path.join(base, "assets", "ztna_gui_logo.png"),
+                                      os.path.join(os.getcwd(), "assets", "ztna_gui_logo.png")) if os.path.isfile(p)), None)
+        if not logo_path:
+            return
+        logo = Image.open(logo_path).convert("RGBA")
+        side = max(logo.size)
+        square = Image.new("RGBA", (side, side), (0, 0, 0, 255))        # pad the wide logo on its black background
+        square.paste(logo, ((side - logo.width) // 2, (side - logo.height) // 2))
+        if sys.platform == "win32":
+            try:
+                # Own taskbar identity, so Windows shows this window's icon instead of grouping it under Python's
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ZTNA.AccessWorkspace")
+            except Exception:
+                pass
+            ico_path = os.path.join(tempfile.gettempdir(), "ztna_window_icon.ico")
+            square.convert("RGBA").save(ico_path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+            # Tk's "default for all windows" options do not take effect here, so the .ico is set on the root and on
+            # every Toplevel (employee, manager and dialog windows) the first time it is shown.
+            root.iconbitmap(ico_path)
+
+            def _icon_on_map(event, ico=ico_path):
+                win = event.widget
+                if getattr(win, "_ztna_icon_set", False):
+                    return
+                try:
+                    win.iconbitmap(ico); win._ztna_icon_set = True
+                except Exception:
+                    pass
+            root.bind_class("Toplevel", "<Map>", _icon_on_map, add="+")
+            return
+        photos = [ImageTk.PhotoImage(square.resize((n, n), Image.LANCZOS), master=root) for n in (256, 64, 32, 16)]
+        root.iconphoto(True, *photos)                                 # other platforms: Tk applies it to later windows
+        root._ztna_icon_photos = photos                               # keep a reference, or Tk drops the images
+    except Exception as exc:
+        logger.debug("ZTNA window icon not applied: %s", exc)
+
+
 def apply_blue_white_theme(root):
     style = ttk.Style(root)
     try: style.theme_use("clam")

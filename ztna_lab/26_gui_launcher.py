@@ -34,6 +34,7 @@ def _show_mode_selector():
     
     # Show mode selector dialog
     root = tk.Tk()
+    apply_ztna_window_icon(root)
     root.title("ZTNA Lab - Select Mode")
     root.geometry("550x600" if missing else "550x500")  # Taller to ensure buttons fit (plus the missing-file note)
     root.resizable(False, False)
@@ -150,6 +151,7 @@ class App(_PortalUI, tk.Tk):
 
     def __init__(self):
         tk.Tk.__init__(self)
+        apply_ztna_window_icon(self)
         self._init_ui()
         self.title("ZTNA Access Workspace")
         self.geometry("1000x740"); self.minsize(880, 680)
