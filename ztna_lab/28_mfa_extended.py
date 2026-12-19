@@ -381,34 +381,81 @@ Do not share this code with anyone.
 def _e164_phone(phone):
     """Number to send an SMS to: strips it and removes spaces, hyphens, dots and parentheses, keeping a leading "+".
     "+91 0000000002" becomes "+910000000002"; a number already in E.164 form is returned unchanged.
+    A number typed without "+" gets ZTNA_DEFAULT_COUNTRY_CODE (e.g. +91) when that is set: "9876543210" and
+    "09876543210" become "+919876543210", "919876543210" becomes "+919876543210", "0091..." becomes "+91...".
     Only the number that is sent is normalized; stored user records are never rewritten."""
-    return str(phone or "").strip().translate(str.maketrans("", "", " -.()"))
+    p = str(phone or "").strip().translate(str.maketrans("", "", " -.()"))
+    if not p or p.startswith("+"):
+        return p
+    if p.startswith("00"):
+        return "+" + p[2:]
+    cc = os.environ.get("ZTNA_DEFAULT_COUNTRY_CODE", "").strip().lstrip("+")
+    if not (cc.isdigit() and p.isdigit()):
+        return p
+    national = p[1:] if p.startswith("0") else p
+    if len(national) == 10:
+        return f"+{cc}{national}"
+    if p.startswith(cc) and len(p) == len(cc) + 10:
+        return "+" + p
+    return p
+
+
+def twilio_accounts(channel="sms"):
+    """Configured Twilio accounts in the order they are tried: the secondary (upgraded) account first, then the
+    original TWILIO_* account. An account is used only when its SID, token and sender for `channel` are all set
+    (FROM_NUMBER for "sms", WHATSAPP_FROM for "whatsapp")."""
+    sender_key = "WHATSAPP_FROM" if channel == "whatsapp" else "FROM_NUMBER"
+    accounts = []
+    for label, prefix in (("secondary", "TWILIO_SECONDARY_"), ("primary", "TWILIO_")):
+        sid = os.environ.get(prefix + "ACCOUNT_SID", "").strip()
+        token = os.environ.get(prefix + "AUTH_TOKEN", "").strip()
+        sender = os.environ.get(prefix + sender_key, "").strip()
+        if sid and token and sender:
+            accounts.append((label, sid, token, sender))
+    return accounts
+
+
+def twilio_send(to, body, channel="sms", template_vars=None):
+    """Send one SMS or WhatsApp message, trying each configured Twilio account in turn. Returns the message SID.
+    WhatsApp uses the approved template in TWILIO_WHATSAPP_CONTENT_SID (filled with `template_vars`) when it is set,
+    otherwise a free-form body, which WhatsApp only delivers inside a 24-hour session (e.g. after joining the sandbox).
+    Raises RuntimeError when no account is configured, otherwise the last account's error if every account failed."""
+    from twilio.rest import Client
+    accounts = twilio_accounts(channel)
+    if not accounts:
+        raise RuntimeError(f"Twilio not configured for {channel}")
+    last_error = None
+    for label, sid, token, sender in accounts:
+        kwargs = {"from_": sender, "to": to}
+        if channel == "whatsapp":
+            kwargs = {"from_": "whatsapp:" + sender.removeprefix("whatsapp:"), "to": "whatsapp:" + to.removeprefix("whatsapp:")}
+            content_sid = os.environ.get("TWILIO_WHATSAPP_CONTENT_SID", "").strip()
+            if content_sid:
+                kwargs.update(content_sid=content_sid, content_variables=json.dumps(template_vars or {}))
+            else:
+                kwargs["body"] = body
+        else:
+            kwargs["body"] = body
+        try:
+            return Client(sid, token).messages.create(**kwargs).sid
+        except Exception as e:
+            last_error = e
+            logger.warning(f"Twilio {label} account could not send {channel} message to {to}: {e}")
+    raise last_error
 
 
 def send_production_otp_sms(username, phone, code):
     """Send TOTP code via SMS in production mode"""
-    account_sid = os.environ.get('TWILIO_ACCOUNT_SID')
-    auth_token = os.environ.get('TWILIO_AUTH_TOKEN')
-    from_number = os.environ.get('TWILIO_FROM_NUMBER')
-    
-    if not all([account_sid, auth_token, from_number]):
+    if not twilio_accounts():
         logger.warning(f"Twilio not configured for production OTP delivery")
         return False
     
     try:
-        from twilio.rest import Client
-        
-        client = Client(account_sid, auth_token)
-        
         message_body = f"ZTNA Login Code: {code}\n\nValid for 30 seconds. Do not share this code."
         
-        message = client.messages.create(
-            body=message_body,
-            from_=from_number,
-            to=_e164_phone(phone)
-        )
+        message_sid = twilio_send(_e164_phone(phone), message_body)
         
-        logger.info(f"Production OTP sent via SMS to {phone} for user {username}: {message.sid}")
+        logger.info(f"Production OTP sent via SMS to {phone} for user {username}: {message_sid}")
         return True
         
     except ImportError:

@@ -169,6 +169,14 @@ class EmployeePortal(PortalWindow):
             if not email:  # Disable if no phone and no email
                 self.v_otp_delivery.set("sms")
         
+        # WhatsApp option (same phone number, sent through Twilio WhatsApp)
+        if phone and twilio_accounts("whatsapp"):
+            wa_frame = ttk.Frame(choice_frame)
+            wa_frame.pack(fill="x", pady=8)
+            ttk.Radiobutton(wa_frame, text="💬 WhatsApp", variable=self.v_otp_delivery,
+                           value="whatsapp", style="TRadiobutton").pack(side="left")
+            ttk.Label(wa_frame, text=f"({phone})", style="Muted.TLabel").pack(side="left", padx=(10, 0))
+        
         # Note
         ttk.Label(wrap, text="The verification code will be sent to your selected method and can also be entered from your authenticator app.", 
                   style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 20))
@@ -470,7 +478,7 @@ class EmployeePortal(PortalWindow):
             if channel:
                 ok, msg = verify_mfa_code(self._mfa_user, channel, code)
                 if ok:
-                    label = "SMS" if channel == "sms" else "email"
+                    label = "email" if channel == "email" else ("WhatsApp" if getattr(self, "_otp_delivery_method", "") == "whatsapp" else "SMS")
                     self._mfa_steps_completed.add(channel)
                     self.v_totp_status.set(f"[OK] Code from {label} verified successfully!")
                     messagebox.showinfo("Code Verified", f"[OK] Verification code from {label} verified!", parent=self)
@@ -625,7 +633,7 @@ class EmployeePortal(PortalWindow):
         try:
             if use_sms:
                 phone = user_record.get('phone')
-                if not (phone and os.environ.get('TWILIO_ACCOUNT_SID')):
+                if not (phone and twilio_accounts()):
                     logger.warning(f"OTP SMS not sent to {self._mfa_user}: no phone number or Twilio not configured")
                     return False, channel
                 return send_production_otp_sms(self._mfa_user, phone, code) is not False, channel
@@ -642,8 +650,10 @@ class EmployeePortal(PortalWindow):
         """Send a one-time code (valid 5 minutes, single use, 3 attempts) to the delivery method chosen before the MFA screen.
         A TOTP code is valid for only about 30 seconds, so a TOTP sent by email/SMS was usually 'invalid' on arrival.
         Returns (sent, status message)."""
-        channel = "sms" if getattr(self, "_otp_delivery_method", "email") == "sms" else "email"
-        label = "SMS" if channel == "sms" else "email"
+        delivery = getattr(self, "_otp_delivery_method", "email")
+        # WhatsApp delivers the phone (sms) factor: the code is stored and verified as "sms"
+        channel = "sms" if delivery in ("sms", "whatsapp") else "email"
+        label = "WhatsApp" if delivery == "whatsapp" else ("SMS" if channel == "sms" else "email")
         user = self._mfa_user
         if not resend:
             # Re-opening this screen must not send a second code (or trip the 60-second resend limit and its alert)
@@ -652,7 +662,7 @@ class EmployeePortal(PortalWindow):
             if pending.get("expires", 0) > time.time():
                 self._sent_otp_channel = channel
                 return True, f"[OK] A code was already sent via {label} and is still valid. Enter it below."
-        ok, msg = request_mfa_code(user, channel)
+        ok, msg = request_mfa_code(user, channel, via="whatsapp" if delivery == "whatsapp" else None)
         if ok:
             self._sent_otp_channel = channel
             return True, f"[OK] Verification code sent via {label}. It is valid for {MFA_CODE_EXPIRY // 60} minutes."

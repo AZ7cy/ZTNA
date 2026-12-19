@@ -95,7 +95,7 @@ def _add_user_dialog_impl(manager_portal):
     e_email.pack(fill="x", pady=(0, 12))
     
     # Phone
-    ttk.Label(content, text="Phone (with country code, e.g., +11234567890)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+    ttk.Label(content, text="Phone (e.g., +919876543210; without + the default country code is added)", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
     v_phone = tk.StringVar()
     e_phone = ttk.Entry(content, textvariable=v_phone, width=50)
     e_phone.pack(fill="x", pady=(0, 12))

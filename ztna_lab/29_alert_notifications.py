@@ -15,7 +15,227 @@ ALERT_NOTIFY_DEDUPE_SECONDS = 60  # one email/SMS per (kind, user, severity) per
 _ALERT_NOTIFY_LAST = {}
 _ALERT_NOTIFY_LOCK = threading.Lock()
 
-def send_alert_email(severity, kind, user, device, details):
+# ---- Alert context: who, which device, which IP and where, collected when the alert fires ----------------------------
+_LOCAL_IP_MARKERS = {"", "desktop", "localhost", "127.0.0.1", "::1", "0.0.0.0", "unknown"}
+_LOGIN_FAIL_KINDS = {"FAILED_LOGIN", "MANAGER_LOGIN_FAILED", "MANAGER_BRUTE_FORCE", "BRUTE_FORCE_SUSPECTED"}
+_LOGIN_OK_KINDS = {"MANAGER_LOGIN", "MANAGER_LOGIN_SUCCESS", "MANAGER_LOGIN_UNUSUAL_HOUR"}
+_NET_CACHE = {"at": 0.0, "lan": None, "public": None}
+_GEO_CACHE = {}
+_NET_LOCK = threading.Lock()
+
+
+def _alert_snapshot(kind, user, device, details):
+    """Context for an alert, taken at the moment it fires (no network calls). Device and sign-in zone come from, in
+    order: the alert itself, the user's newest live session, the desktop sign-in in progress, the user's newest
+    sign-in request, then the user's registered device. The IP comes from the alert text or the session; when neither
+    has one, the event happened in the desktop app on this computer."""
+    import re
+    text = str(details or "")
+    snap = {"device": device or None, "device_note": "", "ip": None, "zone": None, "fails": None,
+            "signed_in": False, "this_computer": False}
+    m = (re.search(r'\bIP(?:\s+Address)?:\s*(\S+)', text)
+         or re.search(r'\bfrom\s+(\d{1,3}(?:\.\d{1,3}){3})\b', text))
+    if m:
+        candidate = m.group(1).strip("()[],;.")
+        try:
+            ipaddress.ip_address(candidate); snap["ip"] = candidate
+        except ValueError:
+            pass                                    # e.g. "IP: desktop" -> the desktop app on this computer
+    sess = None
+    try:
+        now = time.time()
+        live = [s for s in list(SESSIONS.values()) if s.get("user") == user and s.get("exp", 0) > now]
+        sess = max(live, key=lambda s: s.get("created", 0), default=None)
+    except Exception:
+        pass
+    if sess:
+        snap["signed_in"] = True
+        snap["device"] = snap["device"] or sess.get("device")
+        snap["zone"] = sess.get("location")
+        if not snap["ip"] and str(sess.get("auth_ip", "")).lower() not in _LOCAL_IP_MARKERS:
+            snap["ip"] = sess.get("auth_ip")
+    if not (snap["device"] and snap["zone"]):
+        try:
+            prefs = _load_gui_preferences()
+            if user and prefs.get("username") == user:
+                snap["device"] = snap["device"] or prefs.get("device") or None
+                snap["zone"] = snap["zone"] or prefs.get("location") or None
+        except Exception:
+            pass
+    if user and not (snap["device"] and snap["zone"]):
+        try:
+            rows = _state_read("SELECT device,location FROM signin_requests WHERE user=? AND ts>? ORDER BY ts DESC LIMIT 1",
+                               (user, time.time() - 3600))
+            if rows:
+                snap["device"] = snap["device"] or rows[0][0]
+                snap["zone"] = snap["zone"] or rows[0][1]
+        except Exception:
+            pass
+    if user and not snap["device"]:
+        try:
+            owned = sorted(d for d, v in DEVICES.items() if v.get("owner") == user)
+            if owned:
+                snap["device"], snap["device_note"] = owned[0], " (registered device)"
+        except Exception:
+            pass
+    if not snap["ip"] or snap["ip"].lower() in _LOCAL_IP_MARKERS:
+        snap["ip"], snap["this_computer"] = None, True
+    try:
+        snap["fails"] = recent_fails(user) if user in USERS else None
+    except Exception:
+        pass
+    return snap
+
+
+def _this_computer_ips():
+    """(LAN IP, public IP) of this computer, cached for 10 minutes. The LAN IP needs no network traffic; the public IP
+    is looked up online unless ZTNA_ALERT_IP_LOOKUP=0."""
+    import socket as _socket
+    with _NET_LOCK:
+        if time.time() - _NET_CACHE["at"] < 600:
+            return _NET_CACHE["lan"], _NET_CACHE["public"]
+    lan = public = None
+    try:
+        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80)); lan = s.getsockname()[0]      # UDP connect sends nothing; it only picks the route
+        finally:
+            s.close()
+    except OSError:
+        pass
+    if os.environ.get("ZTNA_ALERT_IP_LOOKUP", "1") != "0":
+        try:
+            with urllib.request.urlopen("https://api.ipify.org", timeout=3) as r:
+                candidate = r.read().decode().strip()
+            ipaddress.ip_address(candidate); public = candidate
+        except Exception as e:
+            logger.warning(f"Could not look up this computer's public IP: {e}")
+    with _NET_LOCK:
+        _NET_CACHE.update(at=time.time(), lan=lan, public=public)
+    return lan, public
+
+
+def _geolocate(ip):
+    """'City, Region, Country' for a public IP (cached 1 hour), or None. Private and loopback addresses are not looked up."""
+    try:
+        addr = ipaddress.ip_address(ip)
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+            return None
+    except ValueError:
+        return None
+    if os.environ.get("ZTNA_ALERT_IP_LOOKUP", "1") == "0":
+        return None
+    hit = _GEO_CACHE.get(ip)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    place = None
+    for url, keys in ((f"https://ipapi.co/{ip}/json/", ("city", "region", "country_name")),
+                      (f"https://ipwho.is/{ip}", ("city", "region", "country"))):
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                geo = json.loads(r.read().decode())
+            parts = [str(geo.get(k) or "").strip() for k in keys]
+            parts = [p for i, p in enumerate(parts) if p and p not in parts[:i]]
+            if parts:
+                place = ", ".join(parts); break
+        except Exception as e:
+            logger.warning(f"Geolocation lookup failed for {ip} via {url.split('/')[2]}: {e}")
+    _GEO_CACHE[ip] = (place, time.time())
+    return place
+
+
+def _alert_fields(kind, user, device, details, ctx=None):
+    """Display values for alert emails and SMS: username, role, device, IP, location, attempts and password status."""
+    import re
+    ctx = ctx or _alert_snapshot(kind, user, device, details)
+    text = str(details or "")
+    m = re.search(r'Username attempted:\s*([^\n]+)', text)
+    username = m.group(1).strip() if m else (user or "Unknown user")
+
+    profile = USERS.get(username) or USERS.get(user) or {}
+    if profile:
+        full_name = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
+        role_short = str(profile.get('role', 'unknown'))
+        role = role_short + (f" ({full_name})" if full_name else "")
+    elif str(kind).startswith("MANAGER_"):
+        role_short = role = "ZTNA manager console"
+    else:
+        role_short = role = "Not a registered account"
+
+    device_text = f"{ctx['device']}{ctx.get('device_note', '')}" if ctx.get("device") else "Not reported"
+
+    if ctx.get("this_computer"):
+        lan, public = _this_computer_ips()
+        ip_short = public or lan or "this computer"
+        shown = [f"{lan} (this computer)" if lan else "This computer"] + ([f"public {public}"] if public else [])
+        ip_text = ", ".join(shown)
+        place = _geolocate(public) if public else None
+    else:
+        ip_short = ip_text = ctx["ip"]
+        place = _geolocate(ctx["ip"])
+        if not place:
+            try:
+                if ipaddress.ip_address(ctx["ip"]).is_private:
+                    place = "Local network"
+            except ValueError:
+                pass
+    zone = ctx.get("zone")
+    location = place or "Location lookup unavailable"
+    if zone:
+        location += f" (sign-in zone: {zone})"
+
+    m = re.search(r'Recent failures:\s*(\d+)(?:\s+(in last [^\n]+))?', text)
+    if m:
+        attempts = f"{m.group(1)} failed attempt{'' if m.group(1) == '1' else 's'} {m.group(2) or 'recently'}"
+    elif ctx.get("fails") is not None:
+        n = ctx["fails"]
+        attempts = f"{n} failed sign-in{'s' if n != 1 else ''} in the last 10 minutes" if n else "No failed sign-ins in the last 10 minutes"
+    else:
+        attempts = "Not tracked for this account"
+
+    if kind in _LOGIN_FAIL_KINDS:
+        password = "Failed - incorrect credentials"
+    elif kind in _LOGIN_OK_KINDS:
+        password = "Accepted"
+    elif str(kind).startswith(("MFA_", "FACE_")):
+        password = "Accepted (alert raised at a later sign-in step)"
+    elif ctx.get("signed_in"):
+        password = "Accepted (user is signed in)"
+    else:
+        password = "Not part of this alert"
+
+    m = re.search(r'Session expires in:\s*([^\n]+)', text)
+    return {"username": username, "role": role, "role_short": role_short, "device": device_text,
+            "device_short": ctx.get("device"), "ip": ip_text, "ip_short": ip_short, "location": location,
+            "place": place, "attempts": attempts, "password": password,
+            "session": f"\nSession Duration: {m.group(1).strip()}" if m else ""}
+
+
+def _kind_label(kind):
+    """'MFA_MAX_ATTEMPTS_EXCEEDED' -> 'MFA Max Attempts Exceeded' (acronyms stay upper case)."""
+    keep = {"MFA", "IP", "SMS", "OTP", "TOTP", "RBAC"}
+    return " ".join(w if w in keep else w.capitalize() for w in str(kind).split("_"))
+
+
+def _alert_sms_text(severity, kind, user, fields, limit=160):
+    """One-segment SMS (GSM characters only): always severity, alert type and user; device, IP and place are added only
+    while they still fit."""
+    who = fields["username"] if fields["username"] != "Unknown user" else (user or "unknown user")
+    role = fields["role_short"]
+    base = f"ZTNA {severity} alert: {_kind_label(kind)} by {who}"
+    if role and role not in ("Not a registered account",):
+        base += f" ({role})"
+    text = base[:limit]
+    for extra in (f". Device {fields['device_short']}" if fields.get("device_short") else "",
+                  f". IP {fields['ip_short']}" if fields.get("ip_short") else "",
+                  f", {fields['place']}" if fields.get("place") else "",
+                  ". Details in email"):
+        if extra and len(text) + len(extra) <= limit:
+            text += extra
+    return text.encode("ascii", "replace").decode()
+
+
+def send_alert_email(severity, kind, user, device, details, ctx=None):
     """Send professional email alert with detailed logging information and ZTNA logo"""
     smtp_host = os.environ.get('ZTNA_SMTP_HOST')
     smtp_port = int(os.environ.get('ZTNA_SMTP_PORT', '587'))
@@ -55,97 +275,16 @@ def send_alert_email(severity, kind, user, device, details):
         from datetime import datetime
         from html import escape as _esc  # usernames and details can come from untrusted input
         
-        # Parse details to extract structured information
-        ip_address = "Unknown"
-        location = "Unknown"
-        auth_attempts = "N/A"
-        password_attempted = "N/A"
-        session_info = ""
-        username_attempted = user or "N/A"
-        
-        # Extract IP address from details
-        if details:
-            import re
-            # Try multiple patterns for IP address
-            ip_match = re.search(r'IP Address:\s*([0-9\.]+)', details, re.IGNORECASE)
-            if not ip_match:
-                ip_match = re.search(r'IP:\s*([0-9\.]+)', details, re.IGNORECASE)
-            if not ip_match:
-                ip_match = re.search(r'from\s+([0-9\.]+)', details, re.IGNORECASE)
-            
-            if ip_match:
-                ip_address = ip_match.group(1)
-                logger.info(f"Extracted IP address from alert: {ip_address}")
-                
-                # Handle localhost specially
-                if ip_address in ['127.0.0.1', '0.0.0.0', 'localhost', '::1']:
-                    location = "Localhost / Local Machine"
-                    logger.info(f"IP is localhost, skipping geolocation")
-                else:
-                    # Try to get geolocation for public IP
-                    try:
-                        import urllib.request
-                        import json
-                        logger.info(f"Looking up geolocation for {ip_address}...")
-                        response = urllib.request.urlopen(f'https://ipapi.co/{ip_address}/json/', timeout=3)
-                        geo_data = json.loads(response.read().decode())
-                        
-                        city = geo_data.get('city', '')
-                        region = geo_data.get('region', '')
-                        country = geo_data.get('country_name', '')
-                        
-                        if city and region and country:
-                            location = f"{city}, {region}, {country}"
-                        elif region and country:
-                            location = f"{region}, {country}"
-                        elif country:
-                            location = country
-                        else:
-                            location = "Location unavailable"
-                        
-                        logger.info(f"Geolocation result: {location}")
-                    except Exception as e:
-                        logger.warning(f"Could not get geolocation for {ip_address}: {e}")
-                        location = "Location lookup failed"
-            else:
-                logger.warning(f"Could not extract IP address from details: {details[:100]}")
-            
-            # Extract username if in details
-            user_match = re.search(r'Username attempted:\s*([^\n]+)', details)
-            if user_match:
-                username_attempted = user_match.group(1).strip()
-            
-            # Check if this is a failed login
-            if "FAILED" in details or "failed" in details.lower():
-                # Only login alerts are about a wrong password; MFA, face and access alerts come after the password was accepted
-                password_attempted = ("Failed - Incorrect credentials" if kind in ("FAILED_LOGIN", "MANAGER_LOGIN_FAILED", "MANAGER_BRUTE_FORCE")
-                                      else "Not a password failure (see incident details)")
-                # Try to extract failure count and its real window ("Recent failures: 3 in last 10 minutes")
-                fail_match = re.search(r'Recent failures:\s*(\d+)(?:\s+(in last [^\n]+))?', details)
-                if fail_match:
-                    fail_count = fail_match.group(1)
-                    auth_attempts = f"{fail_count} failed attempts {fail_match.group(2) or 'recently'}"
-                else:
-                    auth_attempts = "Multiple failed attempts"
-            elif "SUCCESS" in details or "successful" in details.lower():
-                password_attempted = "Successful authentication"
-                auth_attempts = "1 successful attempt"
-            
-            # Extract session expiry if present
-            if "expires" in details.lower():
-                session_match = re.search(r'Session expires in:\s*([^\n]+)', details)
-                if session_match:
-                    session_info = f"\nSession Duration: {session_match.group(1)}"
-        
-        # Account role, so the manager can judge the alert by what the account can reach (e.g. hr -> HR Database)
-        profile = USERS.get(username_attempted) or USERS.get(user) or {}
-        if profile:
-            full_name = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
-            user_role = str(profile.get('role', 'unknown')) + (f" ({full_name})" if full_name else "")
-        elif str(kind).startswith("MANAGER_"):
-            user_role = "ZTNA manager console"
-        else:
-            user_role = "Not a registered account"
+        # Device, IP, location and sign-in status come from the context captured when the alert fired (see _alert_snapshot)
+        fields = _alert_fields(kind, user, device, details, ctx)
+        username_attempted = fields["username"]
+        user_role = fields["role"]
+        device_text = fields["device"]
+        ip_address = fields["ip"]
+        location = fields["location"]
+        auth_attempts = fields["attempts"]
+        password_attempted = fields["password"]
+        session_info = fields["session"]
         
         # Determine severity styling
         emoji_map = {"LOW": "ℹ️", "MEDIUM": "⚠️", "HIGH": "🔴", "CRITICAL": "🚨"}
@@ -154,7 +293,7 @@ def send_alert_email(severity, kind, user, device, details):
         color = color_map.get(severity, "#f39c12")
         
         # Enhanced subject line
-        subject = f"[{severity}] ZTNA Security Alert #{time.time():.0f} - {kind.replace('_', ' ').title()}"
+        subject = f"[{severity}] ZTNA Security Alert #{time.time():.0f} - {_kind_label(kind)}"
         
         # Get additional context if available
         timestamp = datetime.now().strftime('%A, %B %d, %Y at %I:%M:%S %p')
@@ -170,7 +309,7 @@ def send_alert_email(severity, kind, user, device, details):
 EVENT IDENTIFICATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Event ID:         {event_id}
-Alert Type:       {kind.replace('_', ' ').title()}
+Alert Type:       {_kind_label(kind)}
 Severity Level:   {severity}
 Timestamp:        {timestamp}
 
@@ -178,7 +317,7 @@ USER INFORMATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Username:         {username_attempted}
 Role:             {user_role}
-Device ID:        {device or 'Unknown Device'}
+Device ID:        {device_text}
 IP Address:       {ip_address}
 Location:         {location}{session_info}
 
@@ -260,7 +399,7 @@ Unauthorized access, use, or distribution is prohibited.
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Alert Type:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px;">{kind.replace('_', ' ').title()}</td>
+                                                <td style="color: #2c3e50; font-size: 14px;">{_kind_label(kind)}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Severity Level:</strong></td>
@@ -297,7 +436,7 @@ Unauthorized access, use, or distribution is prohibited.
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Device ID:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{_esc(str(device or 'Unknown Device'))}</td>
+                                                <td style="color: #2c3e50; font-size: 14px; font-family: 'Courier New', monospace;">{_esc(device_text)}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>IP Address:</strong></td>
@@ -326,11 +465,11 @@ Unauthorized access, use, or distribution is prohibited.
                                         <table width="100%" cellpadding="8" cellspacing="0">
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; width: 150px; vertical-align: top;"><strong>Auth Attempts:</strong></td>
-                                                <td style="color: #2c3e50; font-size: 14px;">{auth_attempts}</td>
+                                                <td style="color: #2c3e50; font-size: 14px;">{_esc(auth_attempts)}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color: #7f8c8d; font-size: 14px; vertical-align: top;"><strong>Password Status:</strong></td>
-                                                <td style="color: #e74c3c; font-size: 14px; font-weight: 600;">{password_attempted}</td>
+                                                <td style="color: {'#e74c3c' if password_attempted.startswith('Failed') else '#2c3e50'}; font-size: 14px; font-weight: 600;">{_esc(password_attempted)}</td>
                                             </tr>
                                         </table>
                                     </td>
@@ -434,20 +573,17 @@ Unauthorized access, use, or distribution is prohibited.
         ALERT_STATS["last_error"] = str(e)
         return False
 
-def send_alert_sms(severity, kind, user, device, details):
+def send_alert_sms(severity, kind, user, device, details, ctx=None):
     """Send SMS alert via Twilio"""
-    account_sid = os.environ.get('TWILIO_ACCOUNT_SID')
-    auth_token = os.environ.get('TWILIO_AUTH_TOKEN')
-    from_number = os.environ.get('TWILIO_FROM_NUMBER')
     to_numbers_str = os.environ.get('ZTNA_ALERT_PHONES', '')
     
     if not to_numbers_str:
         logger.debug("No alert phone numbers configured")
         return False
     
-    to_numbers = [num.strip() for num in to_numbers_str.split(',') if num.strip()]
+    to_numbers = [_e164_phone(num) for num in to_numbers_str.split(',') if num.strip()]
     
-    if not all([account_sid, auth_token, from_number]):
+    if not twilio_accounts():
         logger.warning(f"Twilio not configured. Would send SMS to: {to_numbers}")
         # In demo mode, print to console
         if DEMO:
@@ -460,28 +596,17 @@ def send_alert_sms(severity, kind, user, device, details):
         return True
     
     try:
-        from twilio.rest import Client
+        from twilio.rest import Client  # noqa: F401  (raises ImportError early if the library is missing)
         
-        client = Client(account_sid, auth_token)
-        
-        # Craft short SMS message (160 char limit for single SMS)
-        emoji_map = {"LOW": "i", "MEDIUM": "!", "HIGH": "!!", "CRITICAL": "!!!"}
-        emoji = emoji_map.get(severity, "!")
-        
-        # Truncate details if too long
-        short_details = details[:60] + "..." if len(details) > 60 else details
-        message_body = f"ZTNA {severity}{emoji}: {kind.replace('_', ' ')} | User:{user or 'N/A'} | {short_details}"
+        # One 160-character SMS: severity, alert type and user always; device, IP and place only when they fit
+        message_body = _alert_sms_text(severity, kind, user, _alert_fields(kind, user, device, details, ctx))
         
         success_count = 0
         error_msg = None
         for to_number in to_numbers:
             try:
-                message = client.messages.create(
-                    body=message_body,
-                    from_=from_number,
-                    to=to_number
-                )
-                logger.info(f"Alert SMS sent to {to_number}: {message.sid}")
+                message_sid = twilio_send(to_number, message_body)
+                logger.info(f"Alert SMS sent to {to_number}: {message_sid}")
                 success_count += 1
             except Exception as e:
                 error_str = str(e)
@@ -555,7 +680,7 @@ def send_alert_webhook(severity, kind, user, device, details):
                 "color": {"LOW": "#3498db", "MEDIUM": "#f39c12", "HIGH": "#e74c3c", "CRITICAL": "#c0392b"}.get(severity, "#f39c12"),
                 "title": f"ZTNA {severity} Alert",
                 "fields": [
-                    {"title": "Type", "value": kind.replace('_', ' ').title(), "short": True},
+                    {"title": "Type", "value": _kind_label(kind), "short": True},
                     {"title": "Severity", "value": severity, "short": True},
                     {"title": "User", "value": user or "N/A", "short": True},
                     {"title": "Device", "value": device or "N/A", "short": True},
@@ -617,13 +742,20 @@ def alert_manager_immediately(severity, kind, user=None, device=None, details=""
     
     # 2. GUI event (already done in db_alert via publish_gui_event)
     
+    # Capture device, IP, zone and sign-in state now: by the time the worker sends, the session may have changed
+    try:
+        ctx = _alert_snapshot(kind, user, device, details)
+    except Exception as e:
+        logger.warning(f"Could not capture alert context for {kind}: {e}")
+        ctx = None
+    
     # 3. Email notification (async to avoid blocking)
     email_enabled = os.environ.get('ZTNA_ALERT_EMAIL_ENABLED')
     logger.info(f"Email alerts: ZTNA_ALERT_EMAIL_ENABLED={email_enabled}")
     
     if email_enabled == '1':
         try:
-            ALERT_NOTIFICATION_QUEUE.put_nowait(('email', severity, kind, user, device, details))
+            ALERT_NOTIFICATION_QUEUE.put_nowait(('email', severity, kind, user, device, details, ctx))
             logger.info(f"Email notification queued for {kind}")
         except queue.Full:
             logger.warning("Alert notification queue is full")
@@ -636,7 +768,7 @@ def alert_manager_immediately(severity, kind, user=None, device=None, details=""
     
     if sms_enabled == '1':
         try:
-            ALERT_NOTIFICATION_QUEUE.put_nowait(('sms', severity, kind, user, device, details))
+            ALERT_NOTIFICATION_QUEUE.put_nowait(('sms', severity, kind, user, device, details, ctx))
             logger.info(f"SMS notification queued for {kind}")
         except queue.Full:
             logger.warning("Alert notification queue is full")
@@ -665,17 +797,18 @@ def alert_notification_worker():
             if notification is None:  # Shutdown signal
                 break
             
-            notif_type, severity, kind, user, device, details = notification
+            notif_type, severity, kind, user, device, details, *extra = notification
+            ctx = extra[0] if extra else None
             logger.info(f"Worker processing: {notif_type} for {kind}")
             
             try:
                 if notif_type == 'email':
                     logger.info(f"Sending email alert for {kind}")
-                    ok = send_alert_email(severity, kind, user, device, details)
+                    ok = send_alert_email(severity, kind, user, device, details, ctx)
                     (logger.info if ok else logger.error)(f"Email alert {'sent' if ok else 'NOT sent'} for {kind}")
                 elif notif_type == 'sms':
                     logger.info(f"Sending SMS alert for {kind}")
-                    ok = send_alert_sms(severity, kind, user, device, details)
+                    ok = send_alert_sms(severity, kind, user, device, details, ctx)
                     (logger.info if ok else logger.error)(f"SMS alert {'sent' if ok else 'NOT sent'} for {kind}")
                 elif notif_type == 'webhook':
                     logger.info(f"Sending webhook alert for {kind}")
@@ -844,19 +977,11 @@ def send_sms_notification(recipients, message, priority="normal"):
         logger.warning("No recipients provided for SMS notification")
         return False
     
-    twilio_sid = os.environ.get('TWILIO_ACCOUNT_SID')
-    twilio_token = os.environ.get('TWILIO_AUTH_TOKEN')
-    twilio_from = os.environ.get('TWILIO_FROM_NUMBER')
-    
-    if not all([twilio_sid, twilio_token, twilio_from]):
+    if not twilio_accounts():
         logger.warning("Twilio not configured for SMS notification")
         return False
     
     try:
-        from twilio.rest import Client
-        
-        client = Client(twilio_sid, twilio_token)
-        
         for recipient in recipients:
             # Ensure phone number is in E.164 format
             phone = recipient.strip()
@@ -870,13 +995,9 @@ def send_sms_notification(recipients, message, priority="normal"):
                 elif not phone.startswith('+'):
                     phone = f"+{phone}"
             
-            msg = client.messages.create(
-                body=message,
-                from_=twilio_from,
-                to=phone
-            )
+            message_sid = twilio_send(phone, message)
             
-            logger.info(f"SMS notification sent to {phone} (SID: {msg.sid})")
+            logger.info(f"SMS notification sent to {phone} (SID: {message_sid})")
         
         return True
     except Exception as e:

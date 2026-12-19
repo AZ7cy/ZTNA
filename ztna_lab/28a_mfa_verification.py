@@ -73,13 +73,30 @@ def _send_sms_mfa_code(user, phone, code):
         logger.error(f"Error sending SMS MFA code: {e}")
         return False, f"SMS error: {str(e)}"
 
-def request_mfa_code(user, method):
+def _send_whatsapp_mfa_code(user, phone, code):
+    """Send MFA code via WhatsApp using Twilio (the phone factor, like SMS)"""
+    if not phone:
+        return False, "No phone configured for user"
+    message = f"Your ZTNA verification code is: {code}\n\nValid for 5 minutes. Do not share this code."
+    try:
+        message_sid = twilio_send(_e164_phone(phone), message, channel="whatsapp", template_vars={"1": code})
+        logger.info(f"WhatsApp MFA code sent to {phone} for user {user}: {message_sid}")
+        return True, "Verification code sent to your WhatsApp"
+    except ImportError:
+        logger.error("Twilio library not installed. Run: pip install twilio")
+        return False, "WhatsApp is not available (Twilio library missing)."
+    except Exception as e:
+        logger.error(f"Error sending WhatsApp MFA code: {e}")
+        return False, "Failed to send WhatsApp message. Please try again or choose another method."
+
+def request_mfa_code(user, method, via=None):
     """
     Request a new MFA verification code
     
     Args:
         user: Username
         method: "email" or "sms"
+        via: for "sms" only, "whatsapp" delivers the phone code over WhatsApp instead of SMS
     
     Returns:
         (success, message)
@@ -134,7 +151,10 @@ def request_mfa_code(user, method):
                     pass
         elif method == "sms":
             phone = user_data.get("phone")
-            success, message = _send_sms_mfa_code(user, phone, code)
+            if via == "whatsapp":
+                success, message = _send_whatsapp_mfa_code(user, phone, code)
+            else:
+                success, message = _send_sms_mfa_code(user, phone, code)
             # Alert on code sent
             if success:
                 try:
